@@ -59,6 +59,31 @@ class ImageToImageTests(unittest.TestCase):
             self.assertTrue(manifest["ai_fallback"])
             self.assertEqual(manifest["ai_fallback_stage"], "actions")
 
+    def test_invalid_ai_actions_remove_incomplete_pet_pack(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source_path = root / "source.png"
+            Image.new("RGBA", (64, 64), (220, 180, 80, 255)).save(source_path)
+            pack_root = root / "pack"
+            pack_root.mkdir()
+            (pack_root / "manifest.json").write_text("{}\n", encoding="utf-8")
+            local_result = PetBuildResult(pack_root, "测试角色", True, "alpha")
+
+            with patch(
+                "codex_pet.image_to_image.generate_pet_pack",
+                return_value=local_result,
+            ), patch(
+                "codex_pet.image_to_image._request_image_edit",
+                return_value=b"invalid-action-sheet",
+            ), patch(
+                "codex_pet.image_to_image.apply_ai_sprite_sheets",
+                side_effect=ValueError("图生图动作表重复姿势过多"),
+            ):
+                with self.assertRaisesRegex(ValueError, "重复姿势过多"):
+                    generate_ai_pet_pack(source_path, "test-key")
+
+            self.assertFalse(pack_root.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

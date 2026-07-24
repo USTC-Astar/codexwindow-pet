@@ -37,6 +37,19 @@ class UserPetTests(unittest.TestCase):
 
             self.assertEqual(packs, [(valid.resolve(), "一二")])
 
+    def test_only_direct_children_of_user_pet_root_are_deletable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "pets"
+            direct_pack = root / "pet-yier"
+            nested_pack = direct_pack / "nested"
+            outside_pack = Path(tmp) / "outside"
+            nested_pack.mkdir(parents=True)
+            outside_pack.mkdir()
+
+            self.assertTrue(PetWindow._is_managed_user_pet_pack(direct_pack, root))
+            self.assertFalse(PetWindow._is_managed_user_pet_pack(nested_pack, root))
+            self.assertFalse(PetWindow._is_managed_user_pet_pack(outside_pack, root))
+
 
 if __name__ == "__main__":
     unittest.main()

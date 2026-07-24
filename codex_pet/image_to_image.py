@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import shutil
 import time
 from typing import Callable, Optional, Tuple
 from urllib.error import HTTPError, URLError
@@ -190,11 +191,12 @@ def _request_image_edit(image_bytes: bytes, prompt: str, api_key: str, model: st
 def _action_sheet_prompt() -> str:
     return """Use case: identity-preserve
 Asset type: desktop pet animation sprite sheet
-Primary request: Use the input image as the sole identity reference. Create an exact 4 columns by 3 rows sprite sheet containing twelve full-body action key poses of the same character.
-Panel poses in reading order: 1 neutral idle with arms relaxed; 2 friendly open-palm wave; 3 second open-palm wave tilted outward; 4 sleepy yawn with eyes closed and hand near mouth; 5 curled or lying nap with eyes closed; 6 cheerful dance lean left; 7 cheerful dance lean right; 8 curious head tilt; 9 shy pose with hands near cheeks; 10 eating a tiny cookie; 11 happy head-pat squish pose without an external hand; 12 jump anticipation.
+Primary request: Use the input image as the sole and exact identity reference. Create an exact 4 columns by 4 rows sprite sheet containing sixteen full-body action key poses of this exact same character. This is pose generation, not character redesign.
+Panel poses in reading order: 1 neutral idle with arms relaxed; 2 friendly open-palm wave; 3 second open-palm wave tilted outward; 4 clear victory pose with both hands making readable two-finger V signs; 5 sleepy yawn with eyes closed and hand near mouth; 6 curled or lying nap with eyes closed; 7 cheerful dance lean left; 8 cheerful dance lean right; 9 curious head tilt; 10 shy pose with hands near cheeks; 11 eating a tiny cookie; 12 happy head-pat squish pose without an external hand; 13 airborne jump with both feet visibly off the ground; 14 dramatic wide split-leg landing pose; 15 compact balanced landing recovery pose; 16 joyful celebration pose with both arms raised.
 Scene/backdrop: perfectly flat bright chroma green #00ff00 in every cell, no floor, shadow, gradient, texture or scenery.
-Composition: exact regular 4x3 grid, equal square cells, one centered complete character per cell, ample margin, consistent scale, nothing cropped.
-Constraints: preserve face, colors, markings, clothes, accessories, body proportions and rendering style; actual limb and body pose changes; wave uses an open palm and not a V sign; sleep visibly closes eyes; no text, labels, numbers, borders, watermark, extra characters or external hands."""
+Composition: exact regular 4x4 grid, equal square cells, one centered complete character per cell, ample margin, identical scale and stable baseline where applicable, nothing cropped.
+Identity lock: every panel must preserve the input character's exact face shape, eyes, mouth, colors, markings, clothes, accessories, body proportions, line weight, shading and rendering style. Do not add, remove or redesign identity details. Only pose, expression and limb placement may change.
+Constraints: every panel must contain a visibly different requested pose; wave uses an open palm and not a V sign; victory uses unmistakable two-finger V signs; sleep visibly closes eyes; jump is airborne; split landing visibly separates both legs; no text, labels, numbers, borders, watermark, extra characters or external hands."""
 
 
 def _run_sheet_prompt() -> str:
@@ -204,7 +206,8 @@ Primary request: Use the input image as the sole identity reference. Create a se
 Motion: a complete locomotion cycle with right-foot contact, passing, left foot forward, airborne, left-foot contact, passing, right foot forward and airborne, followed by smooth in-between poses. Arms swing opposite the legs. Both feet visibly move and alternate. Add subtle forward lean, squash, stretch and vertical bounce.
 Scene/backdrop: perfectly flat bright chroma green #00ff00 in every cell, no floor, shadow, gradient, texture or scenery.
 Composition: exact regular 4x4 grid, equal square cells, one centered complete character per cell, identical scale and stable baseline, nothing cropped.
-Constraints: preserve face, colors, markings, clothes, accessories, proportions and rendering style; genuine pose changes in every frame; both feet similar in size; no static sliding pose, mirrored duplicate-only cycle, text, labels, numbers, borders, watermark, extra characters or external hands."""
+Identity lock: preserve the input character's exact face, colors, markings, clothes, accessories, body proportions, line weight, shading and rendering style in all sixteen frames. Do not redesign or simplify the character.
+Constraints: genuine chronological pose changes in every frame; both feet similar in size; no static sliding pose, mirrored duplicate-only cycle, text, labels, numbers, borders, watermark, extra characters or external hands."""
 
 
 def _turn_sheet_prompt() -> str:
@@ -273,33 +276,38 @@ def generate_ai_pet_pack(
             notice,
         )
 
-    report(20, "正在生成互动动作")
     try:
-        action_sheet = _request_image_edit(source_bytes, _action_sheet_prompt(), api_key, model)
-    except ImageNetworkError as error:
-        return fallback(error, "actions", "网络暂不可用，已创建本地动作版")
-    action_sheet_path = source_root / "ai-actions-sheet.png"
-    action_sheet_path.write_bytes(action_sheet)
-    apply_ai_sprite_sheets(result.pack_root, action_sheet_path, model=model)
+        report(20, "正在生成互动动作")
+        try:
+            action_sheet = _request_image_edit(source_bytes, _action_sheet_prompt(), api_key, model)
+        except ImageNetworkError as error:
+            return fallback(error, "actions", "网络暂不可用，已创建本地动作版")
+        action_sheet_path = source_root / "ai-actions-sheet.png"
+        action_sheet_path.write_bytes(action_sheet)
+        apply_ai_sprite_sheets(result.pack_root, action_sheet_path, model=model)
 
-    report(48, "正在生成跑步动作")
-    try:
-        run_sheet = _request_image_edit(source_bytes, _run_sheet_prompt(), api_key, model)
-    except ImageNetworkError as error:
-        return fallback(error, "run", "互动动作已生成，跑步和转身暂用本地版")
-    run_sheet_path = source_root / "ai-run-sheet.png"
-    run_sheet_path.write_bytes(run_sheet)
-    apply_ai_sprite_sheets(result.pack_root, action_sheet_path, run_sheet_path, model=model)
+        report(48, "正在生成跑步动作")
+        try:
+            run_sheet = _request_image_edit(source_bytes, _run_sheet_prompt(), api_key, model)
+        except ImageNetworkError as error:
+            return fallback(error, "run", "互动动作已生成，跑步和转身暂用本地版")
+        run_sheet_path = source_root / "ai-run-sheet.png"
+        run_sheet_path.write_bytes(run_sheet)
+        apply_ai_sprite_sheets(result.pack_root, action_sheet_path, run_sheet_path, model=model)
 
-    report(76, "正在生成立体转身")
-    try:
-        turn_sheet = _request_image_edit(source_bytes, _turn_sheet_prompt(), api_key, model)
-    except ImageNetworkError as error:
-        return fallback(error, "turn", "互动和跑步已生成，转身暂用本地版")
-    turn_sheet_path = source_root / "ai-turn-sheet.png"
-    turn_sheet_path.write_bytes(turn_sheet)
+        report(76, "正在生成立体转身")
+        try:
+            turn_sheet = _request_image_edit(source_bytes, _turn_sheet_prompt(), api_key, model)
+        except ImageNetworkError as error:
+            return fallback(error, "turn", "互动和跑步已生成，转身暂用本地版")
+        turn_sheet_path = source_root / "ai-turn-sheet.png"
+        turn_sheet_path.write_bytes(turn_sheet)
 
-    report(92, "正在整理动画帧")
-    apply_turn_sprite_sheet(result.pack_root, turn_sheet_path)
-    report(100, "角色动作生成完成")
-    return result
+        report(92, "正在整理动画帧")
+        apply_turn_sprite_sheet(result.pack_root, turn_sheet_path)
+        report(100, "角色动作生成完成")
+        return result
+    except Exception:
+        # 接口错误或动作质量不合格时不保留半成品，避免“我的角色”持续堆积。
+        shutil.rmtree(result.pack_root, ignore_errors=True)
+        raise

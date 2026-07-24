@@ -47,20 +47,24 @@ class PetBuildResult:
     notice: str = ""
 
 
-# AI 动作图按 4 x 3 排列。索引必须与图生图提示词中的阅读顺序一致。
+# AI 动作图按 4 x 4 排列。索引必须与图生图提示词中的阅读顺序一致。
 AI_ACTION_CELL_INDEX = {
     "idle": 0,
     "wave_a": 1,
     "wave_b": 2,
-    "yawn": 3,
-    "sleep": 4,
-    "dance_left": 5,
-    "dance_right": 6,
-    "curious": 7,
-    "shy": 8,
-    "feed": 9,
-    "poke": 10,
-    "jump": 11,
+    "victory": 3,
+    "yawn": 4,
+    "sleep": 5,
+    "dance_left": 6,
+    "dance_right": 7,
+    "curious": 8,
+    "shy": 9,
+    "feed": 10,
+    "poke": 11,
+    "jump": 12,
+    "drop": 13,
+    "land": 14,
+    "celebrate": 15,
 }
 
 
@@ -621,23 +625,39 @@ def apply_ai_sprite_sheets(
     action_root.mkdir(parents=True, exist_ok=True)
     run_root.mkdir(parents=True, exist_ok=True)
 
-    cells = extract_sprite_sheet(action_sheet_path, 4, 3)
-    if len(cells) != 12:
-        raise ValueError("动作精灵表必须包含 4 x 3 共 12 个姿势。")
+    cells = extract_sprite_sheet(action_sheet_path, 4, 4)
+    if len(cells) != 16:
+        raise ValueError("动作精灵表必须包含 4 x 4 共 16 个姿势。")
 
     key = {name: cells[index] for name, index in AI_ACTION_CELL_INDEX.items()}
+    unique_pose_count = len({cell.tobytes() for cell in cells})
+    if unique_pose_count < 12:
+        raise ValueError("图生图动作表重复姿势过多，请重新生成动作素材。")
+    idle_values = np.asarray(key["idle"], dtype=np.int16)
+    for pose_name in ("victory", "jump", "drop", "land"):
+        pose_values = np.asarray(key[pose_name], dtype=np.int16)
+        mean_difference = float(np.mean(np.abs(pose_values - idle_values)))
+        if mean_difference < 2.5:
+            raise ValueError(f"图生图的 {pose_name} 姿势与待机图过于相似，请重新生成。")
+
     key["idle"].save(sprite_root / "cute-pet.png")
     key["idle"].save(action_root / "idle-v1.png")
     key["jump"].save(action_root / "jump-v1.png")
-    land = _animate_ai_pose(key["idle"], "poke", 3)
-    land.save(action_root / "land-v1.png")
-    land.save(action_root / "drop-v1.png")
-    key["wave_a"].save(action_root / "victory-v1.png")
+    key["land"].save(action_root / "land-v1.png")
+    key["drop"].save(action_root / "drop-v1.png")
+    key["victory"].save(action_root / "victory-v1.png")
 
     action_poses = {
         "wave": (key["wave_a"], key["wave_a"], key["wave_b"], key["wave_b"]),
         "sleep": (key["yawn"], key["yawn"], key["sleep"], key["sleep"], key["sleep"], key["sleep"]),
-        "dance": (key["dance_left"], key["dance_left"], key["dance_right"], key["dance_right"]),
+        "dance": (
+            key["dance_left"],
+            key["dance_left"],
+            key["celebrate"],
+            key["dance_right"],
+            key["dance_right"],
+            key["celebrate"],
+        ),
         "poke": (key["poke"],),
         "curious": (key["curious"],),
         "shy": (key["shy"],),
@@ -667,6 +687,9 @@ def apply_ai_sprite_sheets(
             "image_model": model,
             "run_frame_count": len(list(run_root.glob("run-*.png"))),
             "action_frame_count": ACTION_FRAME_COUNT,
+            "ai_action_pose_count": len(cells),
+            "ai_unique_pose_count": unique_pose_count,
+            "semantic_pose_assets": ["victory", "jump", "drop", "land"],
             "interaction_actions": list(INTERACTION_ACTIONS),
         }
     )
@@ -766,7 +789,15 @@ def generate_pet_pack(
     sprite_root = pack_root / "sprites"
     action_root = sprite_root / "actions"
     run_root = action_root / "run-cycle-v4"
+    source_root = pack_root / "sources"
     run_root.mkdir(parents=True, exist_ok=True)
+    source_root.mkdir(parents=True, exist_ok=True)
+
+    # 保存标准化参考图，便于以后重新生成动作或迁移素材包。
+    with Image.open(source_path) as source:
+        reference = ImageOps.exif_transpose(source).convert("RGBA")
+    reference.thumbnail((1536, 1536), Image.Resampling.LANCZOS)
+    reference.save(source_root / "reference.png", optimize=True)
 
     character, background_removed, segmentation_method = _load_character(
         source_path,
@@ -878,6 +909,7 @@ def generate_pet_pack(
         "action_frame_count": ACTION_FRAME_COUNT,
         "interaction_actions": list(INTERACTION_ACTIONS),
         "canvas_size": [CANVAS_SIZE, CANVAS_SIZE],
+        "reference_source": "sources/reference.png",
     }
     (pack_root / "manifest.json").write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",

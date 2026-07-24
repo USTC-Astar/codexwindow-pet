@@ -9,6 +9,7 @@ from dataclasses import dataclass
 import json
 import math
 import random
+import shutil
 import sys
 import threading
 import time
@@ -665,6 +666,60 @@ class PetWindow(QWidget):
         self._set_mode("wave", 2.6)
         self.say(f"{display_name or pack_root.name}回来啦", seconds=2.4)
 
+    @staticmethod
+    def _is_managed_user_pet_pack(pack_root: Path, root: Path = USER_PET_ROOT) -> bool:
+        """只有用户角色根目录内的直接子目录允许由应用删除。"""
+
+        try:
+            resolved_root = Path(root).expanduser().resolve()
+            resolved_pack = Path(pack_root).expanduser().resolve()
+            relative = resolved_pack.relative_to(resolved_root)
+        except (OSError, ValueError):
+            return False
+        return len(relative.parts) == 1 and resolved_pack.is_dir()
+
+    def delete_current_user_pet(self) -> None:
+        """确认后删除当前用户角色，并安全切回小橘子。"""
+
+        if not self.config.pet_pack:
+            self.say("当前是内置角色", seconds=1.8)
+            return
+        pack_root = Path(self.config.pet_pack).expanduser().resolve()
+        if not self._is_managed_user_pet_pack(pack_root):
+            QMessageBox.warning(
+                self,
+                "无法删除角色",
+                "只能删除角色工坊保存在用户角色目录中的素材包。",
+            )
+            return
+        display_name = pack_root.name
+        try:
+            manifest = json.loads((pack_root / "manifest.json").read_text(encoding="utf-8"))
+            display_name = str(manifest.get("display_name", display_name)).strip() or display_name
+        except (OSError, json.JSONDecodeError, TypeError):
+            pass
+        answer = QMessageBox.question(
+            self,
+            "删除自定义角色",
+            f"确定永久删除“{display_name}”及其全部动作素材吗？此操作无法撤销。",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if answer != QMessageBox.Yes:
+            return
+
+        try:
+            shutil.rmtree(pack_root)
+        except OSError as error:
+            QMessageBox.critical(self, "删除角色失败", f"无法删除角色素材：{error}")
+            return
+        self.config.pet_pack = None
+        self.config.builtin_pet = "xiaojuzi"
+        save_config(self.config, self.config_path)
+        self._reload_pet_assets()
+        self._set_mode("wave", 2.0)
+        self.say(f"已删除{display_name}", seconds=2.2)
+
     def configure_image_api(self) -> bool:
         """配置图生图密钥和兼容接口地址，不写入项目或角色包。"""
 
@@ -1014,6 +1069,13 @@ class PetWindow(QWidget):
 
         open_packs_action = workshop_menu.addAction("打开角色素材目录")
         open_packs_action.triggered.connect(self.open_pet_pack_folder)
+
+        delete_pet_action = workshop_menu.addAction("删除当前自定义角色...")
+        delete_pet_action.setEnabled(
+            bool(self.config.pet_pack)
+            and self._is_managed_user_pet_pack(Path(self.config.pet_pack))
+        )
+        delete_pet_action.triggered.connect(self.delete_current_user_pet)
 
         menu.addSeparator()
 
@@ -1710,20 +1772,32 @@ class PetWindow(QWidget):
         ui_scale = max(1.0, min(1.42, 0.72 + window_scale * 0.55))
 
         font = QFont(self.speech_font_family)
-        base_font_size = 15 if len(self.message) <= 8 else 14
-        font.setPixelSize(max(14, min(23, round(base_font_size * ui_scale))))
+        base_font_size = 15 if len(self.message) <= 10 else 14
+        font_size = max(14, min(23, round(base_font_size * ui_scale)))
+        font.setPixelSize(font_size)
         font.setWeight(QFont.Bold)
-        metrics = QFontMetrics(font)
 
         side_margin = max(6.0, 8.0 * ui_scale)
         available_width = max(80.0, self.width() - side_margin * 2.0)
+        single_line = "\n" not in self.message and len(self.message) <= 10
+        horizontal_padding = (9.0 if single_line else 16.0) * ui_scale
+        metrics = QFontMetrics(font)
+        if single_line:
+            # 小尺寸桌宠优先保持短句单行，最低字号仍保证可读性。
+            while (
+                font_size > 11
+                and metrics.horizontalAdvance(self.message) + horizontal_padding * 2.0
+                > available_width
+            ):
+                font_size -= 1
+                font.setPixelSize(font_size)
+                metrics = QFontMetrics(font)
         text_width = metrics.horizontalAdvance(self.message)
-        horizontal_padding = 16.0 * ui_scale
         bubble_width = min(
             available_width,
             max(82.0 * ui_scale, text_width + horizontal_padding * 2.0),
         )
-        bubble_height = (36.0 if len(self.message) <= 8 else 42.0) * ui_scale
+        bubble_height = (35.0 if single_line else 42.0) * ui_scale
         tail_height = 8.0 * ui_scale
         gap = max(3.0, min(8.0, 2.6 + window_scale * 2.4))
         visible_pet_top = self.visible_pet_top_logical * window_scale
@@ -1775,7 +1849,7 @@ class PetWindow(QWidget):
         text_padding = 8.0 * ui_scale
         painter.drawText(
             rect.adjusted(text_padding, 0, -text_padding, 0),
-            Qt.AlignCenter | Qt.TextWordWrap,
+            Qt.AlignCenter | (Qt.TextSingleLine if single_line else Qt.TextWordWrap),
             self.message,
         )
         painter.restore()

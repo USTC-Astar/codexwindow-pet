@@ -8,11 +8,24 @@ __pycache__/
 venv/
 env/
 ENV/
+.python-version
+
+# Local secrets and environment overrides
+.env
+.env.*
+!.env.example
+*.pem
+*.key
 
 # Packaging
 build/
 dist/
+release/
+output/
 /CodexWindowPet
+*.AppImage
+*.deb
+*.rpm
 *.egg-info/
 .eggs/
 *.spec
@@ -21,6 +34,7 @@ pip-wheel-metadata/
 # Test and coverage output
 .pytest_cache/
 .coverage
+coverage.xml
 htmlcov/
 .mypy_cache/
 .ruff_cache/
@@ -35,6 +49,8 @@ htmlcov/
 Thumbs.db
 *.swp
 *.swo
+*.bak
+*.tmp
 
 # Linux desktop metadata
 .directory
@@ -45,3 +61,4 @@ Thumbs.db
 # Generated source images kept only for local iteration
 assets/raw/
 generated-pets/
+tmp/
