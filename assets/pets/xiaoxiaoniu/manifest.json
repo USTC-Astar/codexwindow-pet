@@ -1,0 +1,34 @@
+{
+  "format_version": 1,
+  "display_name": "小小牛",
+  "source_file": "cow-salute-clean.png",
+  "created_at": "2026-07-24T08:51:52.597250+00:00",
+  "generator": "ai-sprite-sheet-assisted-v3",
+  "background_removed": false,
+  "segmentation_method": "alpha",
+  "run_frame_count": 16,
+  "interaction_actions": [
+    "wave",
+    "sleep",
+    "dance",
+    "poke",
+    "curious",
+    "shy",
+    "spin",
+    "feed"
+  ],
+  "canvas_size": [
+    512,
+    512
+  ],
+  "run_source": "examples/cow/cow-run-sheet.png",
+  "interaction_source": "examples/cow/cow-actions-sheet.png",
+  "interaction_generator": "ai-action-sheet-assisted-v1",
+  "action_frame_count": 12,
+  "spin_frame_count": 16,
+  "spin_views": 8,
+  "builtin_pet": "xiaoxiaoniu",
+  "drop_pose": "land-v1.png",
+  "victory_pose": "victory-v1.png",
+  "victory_source": "sources/xiaoxiaoniu-victory-v1-source.png"
+}

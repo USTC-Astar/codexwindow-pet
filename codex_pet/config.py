@@ -47,7 +47,7 @@ def normalize_config(config: PetConfig) -> PetConfig:
     config.always_on_top = bool(config.always_on_top)
     config.follow_cursor = bool(config.follow_cursor)
     config.builtin_pet = str(config.builtin_pet).strip().lower()
-    if config.builtin_pet not in {"xiaojuzi", "cow"}:
+    if config.builtin_pet not in {"xiaojuzi", "cow", "xiaoxiaoniu"}:
         config.builtin_pet = "xiaojuzi"
     config.pet_pack = str(config.pet_pack).strip() if config.pet_pack else None
     config.style_version = CONFIG_STYLE_VERSION

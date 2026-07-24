@@ -65,6 +65,14 @@ class ConfigTests(unittest.TestCase):
 
         self.assertEqual(config.builtin_pet, "xiaojuzi")
 
+    def test_xiaoxiaoniu_is_a_supported_builtin_pet(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "pet.json"
+            path.write_text(json.dumps({"builtin_pet": "xiaoxiaoniu"}), encoding="utf-8")
+            config = load_config(path)
+
+        self.assertEqual(config.builtin_pet, "xiaoxiaoniu")
+
     def test_legacy_large_config_is_migrated_smaller(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "pet.json"

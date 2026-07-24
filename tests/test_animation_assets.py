@@ -61,6 +61,34 @@ class AnimationAssetTests(unittest.TestCase):
         self.assertTrue((legacy_root / "xiaojuzi-jump-v4-original.png").is_file())
         self.assertTrue((legacy_root / "xiaojuzi-drop-v4-original.png").is_file())
 
+    def test_builtin_xiaoxiaoniu_has_complete_actions(self):
+        action_root = (
+            Path(__file__).resolve().parent.parent
+            / "assets"
+            / "pets"
+            / "xiaoxiaoniu"
+            / "sprites"
+            / "actions"
+        )
+        for name in (
+            "idle-v1.png",
+            "jump-v1.png",
+            "land-v1.png",
+            "drop-v1.png",
+            "victory-v1.png",
+        ):
+            image = QImage(str(action_root / name))
+            self.assertFalse(image.isNull())
+            self.assertEqual((image.width(), image.height()), (512, 512))
+
+        self.assertEqual(len(list((action_root / "run-cycle-v4").glob("run-*.png"))), 16)
+        for action in ("wave", "sleep", "dance", "poke", "curious", "shy", "feed"):
+            self.assertEqual(
+                len(list((action_root / f"{action}-cycle").glob("frame-*.png"))),
+                12,
+            )
+        self.assertEqual(len(list((action_root / "spin-cycle").glob("frame-*.png"))), 16)
+
 
 if __name__ == "__main__":
     unittest.main()

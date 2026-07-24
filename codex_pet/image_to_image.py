@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import time
 from typing import Callable, Optional, Tuple
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -30,6 +31,10 @@ class ImageToImageError(RuntimeError):
     """图生图请求或结果解析失败。"""
 
 
+class ImageNetworkError(ImageToImageError):
+    """网络、代理或 DNS 暂时无法连接图生图服务。"""
+
+
 def load_image_api_key() -> str:
     """环境变量优先，其次读取权限受限的本地配置文件。"""
 
@@ -43,19 +48,44 @@ def load_image_api_key() -> str:
     return str(payload.get("api_key", "")).strip()
 
 
-def save_image_api_key(api_key: str) -> None:
-    """保存用户在应用内输入的密钥，文件权限限制为当前用户读写。"""
+def load_image_api_url() -> str:
+    """环境变量优先，其次读取应用内保存的兼容 Images Edit 地址。"""
+
+    environment_url = os.environ.get("CODEX_PET_IMAGE_API_URL", "").strip()
+    if environment_url:
+        return environment_url
+    try:
+        payload = json.loads(IMAGE_API_CONFIG_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return DEFAULT_IMAGE_API_URL
+    return str(payload.get("api_url", DEFAULT_IMAGE_API_URL)).strip() or DEFAULT_IMAGE_API_URL
+
+
+def save_image_api_settings(api_key: str, api_url: str = DEFAULT_IMAGE_API_URL) -> None:
+    """保存密钥和接口地址，文件权限限制为当前用户读写。"""
 
     api_key = api_key.strip()
+    api_url = api_url.strip() or DEFAULT_IMAGE_API_URL
     IMAGE_API_CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
     if not api_key:
         IMAGE_API_CONFIG_PATH.unlink(missing_ok=True)
         return
     IMAGE_API_CONFIG_PATH.write_text(
-        json.dumps({"api_key": api_key}, ensure_ascii=False, indent=2) + "\n",
+        json.dumps(
+            {"api_key": api_key, "api_url": api_url},
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
         encoding="utf-8",
     )
     IMAGE_API_CONFIG_PATH.chmod(0o600)
+
+
+def save_image_api_key(api_key: str) -> None:
+    """兼容旧调用：仅修改密钥时保留当前接口地址。"""
+
+    save_image_api_settings(api_key, load_image_api_url())
 
 
 def _reference_png_bytes(source_path: Path) -> bytes:
@@ -105,7 +135,7 @@ def _request_image_edit(image_bytes: bytes, prompt: str, api_key: str, model: st
         "output_format": "png",
     }
     body, boundary = _multipart_body(fields, image_bytes)
-    endpoint = os.environ.get("CODEX_PET_IMAGE_API_URL", DEFAULT_IMAGE_API_URL).strip()
+    endpoint = load_image_api_url()
     request = Request(
         endpoint,
         data=body,
@@ -115,20 +145,33 @@ def _request_image_edit(image_bytes: bytes, prompt: str, api_key: str, model: st
             "Content-Type": f"multipart/form-data; boundary={boundary}",
         },
     )
-    try:
-        with urlopen(request, timeout=360) as response:
-            payload = json.loads(response.read().decode("utf-8"))
-    except HTTPError as error:
-        detail = error.read().decode("utf-8", errors="replace")
+    payload = None
+    for attempt in range(3):
         try:
-            detail = json.loads(detail).get("error", {}).get("message", detail)
-        except json.JSONDecodeError:
-            pass
-        raise ImageToImageError(f"图生图服务返回 {error.code}：{detail}") from error
-    except (URLError, TimeoutError, json.JSONDecodeError) as error:
-        raise ImageToImageError(f"无法完成图生图请求：{error}") from error
+            with urlopen(request, timeout=360) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+            break
+        except HTTPError as error:
+            detail = error.read().decode("utf-8", errors="replace")
+            try:
+                detail = json.loads(detail).get("error", {}).get("message", detail)
+            except json.JSONDecodeError:
+                pass
+            raise ImageToImageError(f"图生图服务返回 {error.code}：{detail}") from error
+        except json.JSONDecodeError as error:
+            raise ImageToImageError("图生图服务返回了无法解析的数据。") from error
+        except (URLError, TimeoutError, OSError) as error:
+            if attempt < 2:
+                time.sleep(1.2 * (attempt + 1))
+                continue
+            reason = getattr(error, "reason", error)
+            raise ImageNetworkError(
+                "当前网络无法连接图生图服务。请检查网络、系统代理或防火墙；"
+                "程序将保留本地生成的角色版本。"
+                f"\n详细信息：{reason}"
+            ) from error
 
-    data = payload.get("data") or []
+    data = (payload or {}).get("data") or []
     if not data:
         raise ImageToImageError("图生图服务没有返回图片。")
     first = data[0]
@@ -138,8 +181,9 @@ def _request_image_edit(image_bytes: bytes, prompt: str, api_key: str, model: st
         try:
             with urlopen(first["url"], timeout=120) as response:
                 return response.read()
-        except (URLError, TimeoutError) as error:
-            raise ImageToImageError(f"无法下载图生图结果：{error}") from error
+        except (URLError, TimeoutError, OSError) as error:
+            reason = getattr(error, "reason", error)
+            raise ImageNetworkError(f"无法下载图生图结果：{reason}") from error
     raise ImageToImageError("图生图结果缺少 b64_json 或 url。")
 
 
@@ -181,7 +225,7 @@ def generate_ai_pet_pack(
     remove_background: bool = True,
     progress: Optional[Callable[[int, str], None]] = None,
 ) -> PetBuildResult:
-    """先建立可回退素材包，再用两次图生图生成动作和跑步精灵表。"""
+    """先建立本地回退包，再分阶段生成互动、跑步和八方向转身素材。"""
 
     source_path = Path(source_path).expanduser().resolve()
     api_key = api_key.strip()
@@ -204,23 +248,58 @@ def generate_ai_pet_pack(
     source_root = result.pack_root / "sources"
     source_root.mkdir(parents=True, exist_ok=True)
 
+    def fallback(network_error: ImageNetworkError, stage: str, notice: str) -> PetBuildResult:
+        manifest_path = result.pack_root / "manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest.update(
+            {
+                "ai_fallback": True,
+                "ai_fallback_stage": stage,
+                "ai_fallback_reason": str(network_error),
+                "image_model": model,
+            }
+        )
+        manifest_path.write_text(
+            json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        report(100, notice)
+        return PetBuildResult(
+            result.pack_root,
+            result.display_name,
+            result.background_removed,
+            result.segmentation_method,
+            result.frame_count,
+            notice,
+        )
+
     report(20, "正在生成互动动作")
-    action_sheet = _request_image_edit(source_bytes, _action_sheet_prompt(), api_key, model)
+    try:
+        action_sheet = _request_image_edit(source_bytes, _action_sheet_prompt(), api_key, model)
+    except ImageNetworkError as error:
+        return fallback(error, "actions", "网络暂不可用，已创建本地动作版")
     action_sheet_path = source_root / "ai-actions-sheet.png"
     action_sheet_path.write_bytes(action_sheet)
+    apply_ai_sprite_sheets(result.pack_root, action_sheet_path, model=model)
 
     report(48, "正在生成跑步动作")
-    run_sheet = _request_image_edit(source_bytes, _run_sheet_prompt(), api_key, model)
+    try:
+        run_sheet = _request_image_edit(source_bytes, _run_sheet_prompt(), api_key, model)
+    except ImageNetworkError as error:
+        return fallback(error, "run", "互动动作已生成，跑步和转身暂用本地版")
     run_sheet_path = source_root / "ai-run-sheet.png"
     run_sheet_path.write_bytes(run_sheet)
+    apply_ai_sprite_sheets(result.pack_root, action_sheet_path, run_sheet_path, model=model)
 
     report(76, "正在生成立体转身")
-    turn_sheet = _request_image_edit(source_bytes, _turn_sheet_prompt(), api_key, model)
+    try:
+        turn_sheet = _request_image_edit(source_bytes, _turn_sheet_prompt(), api_key, model)
+    except ImageNetworkError as error:
+        return fallback(error, "turn", "互动和跑步已生成，转身暂用本地版")
     turn_sheet_path = source_root / "ai-turn-sheet.png"
     turn_sheet_path.write_bytes(turn_sheet)
 
     report(92, "正在整理动画帧")
-    apply_ai_sprite_sheets(result.pack_root, action_sheet_path, run_sheet_path, model=model)
     apply_turn_sprite_sheet(result.pack_root, turn_sheet_path)
     report(100, "角色动作生成完成")
     return result

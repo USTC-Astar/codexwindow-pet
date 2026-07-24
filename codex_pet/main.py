@@ -45,7 +45,12 @@ from PyQt5.QtWidgets import (
 )
 
 from .config import DEFAULT_CONFIG_PATH, MAX_SCALE, MIN_SCALE, PetConfig, load_config, save_config
-from .image_to_image import generate_ai_pet_pack, load_image_api_key, save_image_api_key
+from .image_to_image import (
+    generate_ai_pet_pack,
+    load_image_api_key,
+    load_image_api_url,
+    save_image_api_settings,
+)
 from .pet_maker import USER_PET_ROOT, generate_pet_pack
 
 
@@ -106,6 +111,13 @@ ACTION_FPS = {
     "feed": 7.0,
 }
 NON_LOOPING_ACTIONS = {"sleep", "poke", "curious", "shy"}
+
+# 内置角色元数据集中维护，切换菜单、资源目录和欢迎语使用同一份配置。
+BUILTIN_PETS = {
+    "xiaojuzi": ("小橘子", None, "小橘子回来啦"),
+    "cow": ("小奶牛", "cow", "小奶牛来啦"),
+    "xiaoxiaoniu": ("小小牛", "xiaoxiaoniu", "小小牛来啦"),
+}
 
 
 class PetImportBridge(QObject):
@@ -255,10 +267,14 @@ class PetWindow(QWidget):
             if self._is_valid_pet_pack(pack_root):
                 return pack_root
         bundled_root = self._bundled_asset_root()
-        if self.config.builtin_pet == "cow":
-            cow_root = bundled_root / "pets" / "cow"
-            if self._is_valid_pet_pack(cow_root):
-                return cow_root
+        _label, bundled_folder, _message = BUILTIN_PETS.get(
+            self.config.builtin_pet,
+            BUILTIN_PETS["xiaojuzi"],
+        )
+        if bundled_folder:
+            pet_root = bundled_root / "pets" / bundled_folder
+            if self._is_valid_pet_pack(pet_root):
+                return pet_root
         return bundled_root
 
     def _load_pixmap(self, path: Path) -> QPixmap:
@@ -599,7 +615,7 @@ class PetWindow(QWidget):
     def switch_builtin_pet(self, pet_id: str) -> None:
         """切换内置角色；用户导入的素材包只取消选中，不会被删除。"""
 
-        if pet_id not in {"xiaojuzi", "cow"}:
+        if pet_id not in BUILTIN_PETS:
             return
         if not self.config.pet_pack and self.config.builtin_pet == pet_id:
             self.say("我就在这里", seconds=1.5)
@@ -609,10 +625,10 @@ class PetWindow(QWidget):
         save_config(self.config, self.config_path)
         self._reload_pet_assets()
         self._set_mode("wave", 2.6)
-        self.say("小奶牛来啦" if pet_id == "cow" else "小橘子回来啦", seconds=2.4)
+        self.say(BUILTIN_PETS[pet_id][2], seconds=2.4)
 
     def configure_image_api(self) -> bool:
-        """让用户在应用内配置图生图密钥；密钥不会写进项目或角色包。"""
+        """配置图生图密钥和兼容接口地址，不写入项目或角色包。"""
 
         current_key = load_image_api_key()
         api_key, accepted = QInputDialog.getText(
@@ -624,7 +640,16 @@ class PetWindow(QWidget):
         )
         if not accepted:
             return bool(current_key)
-        save_image_api_key(api_key)
+        api_url, accepted = QInputDialog.getText(
+            self,
+            "配置图生图服务",
+            "Images Edit 接口地址（默认 OpenAI，也可填写兼容服务或代理）：",
+            QLineEdit.Normal,
+            load_image_api_url(),
+        )
+        if not accepted:
+            return bool(current_key)
+        save_image_api_settings(api_key, api_url)
         self.say("图生图已配置" if api_key.strip() else "已清除图生图配置", seconds=2.2)
         return bool(api_key.strip())
 
@@ -658,7 +683,7 @@ class PetWindow(QWidget):
             answer = QMessageBox.question(
                 self,
                 "生成完整动作",
-                "将联网生成互动动作和 16 帧跑步动画，通常需要一到数分钟，并会产生图像 API 费用。继续吗？",
+                "将联网生成互动动作、16 帧跑步和八方向转身动画，通常需要一到数分钟，并会产生图像 API 费用。网络不可用时会自动创建本地动作版。继续吗？",
                 QMessageBox.Yes | QMessageBox.No,
                 QMessageBox.Yes,
             )
@@ -716,7 +741,8 @@ class PetWindow(QWidget):
         self._set_mode("jump", 1.35)
         self._spawn_particles("star", 14, 150, 130)
         background_text = "，背景已自动清理" if result.background_removed else ""
-        self.say(f"新角色就位{background_text}", seconds=3.2)
+        message = result.notice or f"新角色就位{background_text}"
+        self.say(message, seconds=4.0 if result.notice else 3.2)
         self.import_progress = None
         self.import_thread = None
 
@@ -875,7 +901,7 @@ class PetWindow(QWidget):
         menu = QMenu(self)
 
         pet_menu = menu.addMenu("切换角色")
-        for pet_id, label in (("xiaojuzi", "小橘子"), ("cow", "小奶牛")):
+        for pet_id, (label, _folder, _message) in BUILTIN_PETS.items():
             action = pet_menu.addAction(label)
             action.setCheckable(True)
             action.setChecked(not self.config.pet_pack and self.config.builtin_pet == pet_id)
@@ -924,7 +950,7 @@ class PetWindow(QWidget):
         local_import_action = workshop_menu.addAction("快速本地创建角色...")
         local_import_action.triggered.connect(lambda _checked=False: self.import_pet_image(False))
 
-        configure_ai_action = workshop_menu.addAction("配置图生图 API 密钥...")
+        configure_ai_action = workshop_menu.addAction("配置图生图服务...")
         configure_ai_action.triggered.connect(self.configure_image_api)
 
         restore_pet_action = workshop_menu.addAction("恢复默认角色")

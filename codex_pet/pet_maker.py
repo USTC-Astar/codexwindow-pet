@@ -44,6 +44,7 @@ class PetBuildResult:
     background_removed: bool
     segmentation_method: str
     frame_count: int = RUN_FRAME_COUNT
+    notice: str = ""
 
 
 # AI 动作图按 4 x 3 排列。索引必须与图生图提示词中的阅读顺序一致。
@@ -660,6 +661,44 @@ def apply_turn_sprite_sheet(pack_root: Path, turn_sheet_path: Path) -> None:
             json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
         )
+
+
+def complete_pet_pack_actions(pack_root: Path) -> None:
+    """把旧素材包的单帧动作补成当前运行时需要的完整动作结构。"""
+
+    pack_root = Path(pack_root)
+    action_root = pack_root / "sprites" / "actions"
+    idle_path = action_root / "idle-v1.png"
+    if not idle_path.is_file():
+        raise FileNotFoundError(f"素材包缺少待机图片：{idle_path}")
+
+    for action in INTERACTION_ACTIONS:
+        pose_path = action_root / f"{action}-v1.png"
+        if not pose_path.is_file():
+            pose_path = idle_path
+        with Image.open(pose_path) as source:
+            pose = source.convert("RGBA")
+        _write_action_cycle(action_root, action, (pose,))
+
+    land_path = action_root / "land-v1.png"
+    if land_path.is_file() and not (action_root / "drop-v1.png").is_file():
+        with Image.open(land_path) as source:
+            source.convert("RGBA").save(action_root / "drop-v1.png")
+    wave_path = action_root / "wave-v1.png"
+    if wave_path.is_file() and not (action_root / "victory-v1.png").is_file():
+        with Image.open(wave_path) as source:
+            source.convert("RGBA").save(action_root / "victory-v1.png")
+
+    manifest_path = pack_root / "manifest.json"
+    manifest = {}
+    if manifest_path.is_file():
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["action_frame_count"] = ACTION_FRAME_COUNT
+    manifest["interaction_actions"] = list(INTERACTION_ACTIONS)
+    manifest_path.write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
 
 
 def generate_pet_pack(
