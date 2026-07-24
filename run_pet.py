@@ -1,3 +1,5 @@
+"""源码和 PyInstaller 共用的最小启动入口。"""
+
 from codex_pet.main import main
 
 

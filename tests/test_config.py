@@ -1,3 +1,5 @@
+"""配置读取、校验、迁移和保存的回归测试。"""
+
 import json
 import tempfile
 import unittest
@@ -7,6 +9,8 @@ from codex_pet.config import DEFAULT_SCALE, MAX_SCALE, MIN_OPACITY, PetConfig, l
 
 
 class ConfigTests(unittest.TestCase):
+    """确保异常用户配置不会阻止桌宠启动。"""
+
     def test_missing_config_returns_defaults(self):
         with tempfile.TemporaryDirectory() as tmp:
             config = load_config(Path(tmp) / "missing.json")

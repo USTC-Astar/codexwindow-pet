@@ -1,4 +1,9 @@
-"""Qt implementation for CodexWindow Pet."""
+"""CodexWindow Pet 的 Qt 主程序。
+
+本模块负责透明桌面窗口、鼠标交互、动作状态、跑步序列、粒子效果、
+气泡绘制和系统托盘。角色逻辑集中在 :class:`PetWindow` 中，便于从源码
+运行和 PyInstaller 单文件程序共用同一套实现。
+"""
 
 from dataclasses import dataclass
 import math
@@ -13,13 +18,14 @@ from PyQt5.QtGui import (
     QColor,
     QCursor,
     QFont,
+    QFontDatabase,
+    QFontMetrics,
     QIcon,
     QLinearGradient,
     QPainter,
     QPainterPath,
     QPen,
     QPixmap,
-    QPolygonF,
     QRadialGradient,
 )
 from PyQt5.QtWidgets import (
@@ -33,14 +39,24 @@ from PyQt5.QtWidgets import (
 from .config import DEFAULT_CONFIG_PATH, MAX_SCALE, MIN_SCALE, PetConfig, load_config, save_config
 
 
+# 所有绘制都基于固定逻辑画布，窗口缩放时由 QPainter 统一映射。
 BASE_WIDTH = 280
 BASE_HEIGHT = 360
+
+# 约 60 FPS 的主循环间隔。位置、动画和粒子都由同一个时钟推进。
 FRAME_MS = 16
+
+# 拖拽需要快速追手，自动散步则保留更柔和的追赶感。
 DRAG_CATCHUP_FACTOR = 0.72
 DRAG_MIN_STEP = 18.0
 WALK_CATCHUP_FACTOR = 0.36
 WALK_MIN_STEP = 6.5
 
+# 跳跃/落地姿态需要保留一段时间，避免只闪过一帧。
+DRAG_LAND_HOLD_SECONDS = 0.42
+RELEASE_LAND_HOLD_SECONDS = 0.55
+
+# 空闲时随机显示的短句。
 MESSAGES = [
     "开工",
     "我在",
@@ -50,9 +66,20 @@ MESSAGES = [
     "点我挥手",
 ]
 
+# 按平台常见程度排列的中文楷体回退列表。
+SPEECH_FONT_FAMILIES = (
+    "KaiTi",
+    "STKaiti",
+    "AR PL UKai CN",
+    "FZKai-Z03",
+    "Noto Serif CJK SC",
+)
+
 
 @dataclass
 class Particle:
+    """单个粒子的运行时数据，坐标使用 280 x 360 逻辑画布。"""
+
     kind: str
     x: float
     y: float
@@ -65,11 +92,14 @@ class Particle:
 
 
 class PetWindow(QWidget):
+    """透明桌宠主窗口，维护状态并响应 Qt 的绘制与输入事件。"""
+
     def __init__(self, config_path: Path = DEFAULT_CONFIG_PATH):
         super().__init__()
         self.config_path = config_path
         self.config = load_config(config_path)
 
+        # 通用动作状态：idle、wave、sleep、dance、jump 等共用持续时间。
         self.frame = 0
         self.mode = "idle"
         self.mode_started_at = time.monotonic()
@@ -79,17 +109,35 @@ class PetWindow(QWidget):
         self.next_thought_at = time.monotonic() + random.uniform(7.0, 14.0)
         self.blink_frames = 0
         self.next_blink_frame = random.randint(80, 170)
+
+        # 鼠标拖拽状态。drag_started 用于区分轻点和真正的拖动。
         self.drag_offset = QPoint()
         self.dragging = False
         self.drag_started = False
         self.press_global_pos = QPoint()
+
+        # 位移与跑步状态。窗口逐帧追赶 walk_target_pos，避免生硬瞬移。
         self.walk_target_pos = None
         self.walk_direction = 1
         self.walk_intensity = 0.0
+        self.walk_phase = 0.0
+        self.run_frame_position = 0.0
+        self.last_tick_at = time.monotonic()
+        self.motion_pose = "idle"
+        self.motion_pose_until = 0.0
+        self.drag_speed = 0.0
+        self.last_drag_global_pos = QPoint()
+        self.last_drag_event_at = 0.0
+
+        # 自动跟随、粒子、图片资源和字体均在窗口创建时准备好。
         self.follow_cursor_enabled = self.config.follow_cursor
         self.last_follow_update = 0.0
         self.particles: List[Particle] = []
         self.sprite_pixmap = self._load_sprite()
+        self.action_pixmaps = self._load_action_sprites()
+        self.run_frames = self._load_run_frames()
+        self.speech_font_family = self._resolve_speech_font_family()
+        self.next_action_at = time.monotonic() + random.uniform(10.0, 18.0)
 
         self.setWindowTitle("CodexWindow Pet")
         self.setMouseTracking(True)
@@ -99,11 +147,14 @@ class PetWindow(QWidget):
         self._resize_to_scale()
         self._restore_position()
 
+        # Qt 定时器是整个动画系统的心跳。
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._tick)
         self.timer.start(FRAME_MS)
 
     def _apply_window_flags(self, show_after: bool = True) -> None:
+        """应用透明工具窗口需要的标志，并按配置决定是否置顶。"""
+
         flags = Qt.FramelessWindowHint | Qt.Tool
         if self.config.always_on_top:
             flags |= Qt.WindowStaysOnTopHint
@@ -112,22 +163,61 @@ class PetWindow(QWidget):
             self.show()
 
     def _resize_to_scale(self) -> None:
+        """限制缩放范围，再由基础画布计算窗口的真实像素尺寸。"""
+
         self.config.scale = max(MIN_SCALE, min(MAX_SCALE, self.config.scale))
         self.setFixedSize(
             int(BASE_WIDTH * self.config.scale),
             int(BASE_HEIGHT * self.config.scale),
         )
 
-    def _load_sprite(self) -> QPixmap:
+    def _asset_root(self) -> Path:
+        """返回资源根目录，同时兼容源码目录和 PyInstaller 临时目录。"""
+
         if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
-            asset_root = Path(sys._MEIPASS) / "assets"
-        else:
-            asset_root = Path(__file__).resolve().parent.parent / "assets"
-        sprite_path = asset_root / "sprites" / "cute-pet.png"
+            return Path(sys._MEIPASS) / "assets"
+        return Path(__file__).resolve().parent.parent / "assets"
+
+    def _load_sprite(self) -> QPixmap:
+        sprite_path = self._asset_root() / "sprites" / "cute-pet.png"
         pixmap = QPixmap(str(sprite_path))
         return pixmap if not pixmap.isNull() else QPixmap()
 
+    def _load_action_sprites(self) -> dict:
+        """加载单帧动作；缺失资源会在绘制时回退到默认角色图。"""
+
+        action_root = self._asset_root() / "sprites" / "actions"
+        pixmaps = {}
+        for name in ("idle", "run", "jump", "land"):
+            pixmap = QPixmap(str(action_root / f"{name}-v1.png"))
+            if not pixmap.isNull():
+                pixmaps[name] = pixmap
+        return pixmaps
+
+    def _load_run_frames(self) -> List[QPixmap]:
+        """按文件名顺序加载当前启用的 V4 跑步完整帧。"""
+
+        frame_root = self._asset_root() / "sprites" / "actions" / "run-cycle-v4"
+        frames = []
+        for path in sorted(frame_root.glob("run-*.png")):
+            pixmap = QPixmap(str(path))
+            if not pixmap.isNull():
+                frames.append(pixmap)
+        return frames
+
+    @staticmethod
+    def _resolve_speech_font_family() -> str:
+        """寻找本机可用楷体，全部缺失时使用通用衬线字体。"""
+
+        available = set(QFontDatabase().families())
+        for family in SPEECH_FONT_FAMILIES:
+            if family in available:
+                return family
+        return "serif"
+
     def _restore_position(self) -> None:
+        """恢复上次位置；首次启动时放在主屏幕右下角。"""
+
         if self.config.x is not None and self.config.y is not None:
             self.move(int(self.config.x), int(self.config.y))
             return
@@ -144,18 +234,33 @@ class PetWindow(QWidget):
         )
 
     def _persist_position(self) -> None:
+        """把当前窗口位置写回用户配置。"""
+
         pos = self.pos()
         self.config.x = pos.x()
         self.config.y = pos.y()
         save_config(self.config, self.config_path)
 
     def _tick(self) -> None:
+        """推进一次主循环：状态、位移、动画、粒子和自动行为。"""
+
         self.frame += 1
         now = time.monotonic()
+        # 限制最大时间增量，防止系统卡顿后动画一次跳过大量帧。
+        elapsed = min(0.05, max(0.0, now - self.last_tick_at))
+        self.last_tick_at = now
+        if (
+            self.mode == "drag_walk"
+            and self.motion_pose in ("jump", "land")
+            and now > self.motion_pose_until
+        ):
+            self.motion_pose = "run"
         self._update_follow_cursor(now)
         self._update_walk_motion()
+        self._update_run_animation(elapsed)
         self._update_particles()
 
+        # 随机眨眼使用帧计数，避免每次启动呈现完全相同的节奏。
         if self.frame >= self.next_blink_frame:
             self.blink_frames = 5
             self.next_blink_frame = self.frame + random.randint(90, 190)
@@ -165,22 +270,41 @@ class PetWindow(QWidget):
         if self.mode != "idle" and now > self.mode_until and not self.walk_target_pos:
             self._set_mode("idle", 0.0)
 
+        # 只有空闲时才随机说话和做动作，不打断用户主动交互。
         if now > self.next_thought_at and self.mode == "idle":
             self.say(random.choice(MESSAGES), seconds=3.0)
             self.next_thought_at = now + random.uniform(9.0, 18.0)
 
+        if now > self.next_action_at and self.mode == "idle" and not self.dragging:
+            random.choice((self.jump, self.dance, self.shy))()
+            self.next_action_at = now + random.uniform(14.0, 26.0)
+
         self.update()
 
+    def _update_run_animation(self, elapsed: float) -> None:
+        """按移动强度推进 V4 帧序列，实际播放范围约为 26-46 FPS。"""
+
+        if self.mode != "drag_walk" or self.motion_pose in ("jump", "land"):
+            return
+        # 快速拖动时提高脚步更替速度，但不改变 V4 图片本身。
+        frames_per_second = 26.0 + self.walk_intensity * 20.0
+        self.run_frame_position += elapsed * frames_per_second
+
     def say(self, text: str, seconds: float = 3.5) -> None:
+        """显示一条有截止时间的气泡消息。"""
+
         self.message = text
         self.message_until = time.monotonic() + seconds
         self.update()
 
     def _set_mode(self, mode: str, seconds: float) -> None:
+        """切换动作状态，并记录统一的开始时间和结束时间。"""
+
         self.mode = mode
         self.mode_started_at = time.monotonic()
         self.mode_until = self.mode_started_at + seconds
 
+    # 以下公开方法对应右键菜单、托盘菜单或自动行为可触发的动作。
     def wave(self) -> None:
         self._set_mode("wave", 2.4)
         self._spawn_particles("sparkle", 7, 218, 95)
@@ -223,6 +347,8 @@ class PetWindow(QWidget):
         self.say(random.choice(["好吃", "谢谢投喂", "能量 +1"]), seconds=1.8)
 
     def walk_around(self) -> None:
+        """在屏幕可用区域内随机选择一个较近的散步目标。"""
+
         screen = QApplication.primaryScreen()
         if not screen:
             return
@@ -244,6 +370,8 @@ class PetWindow(QWidget):
         self._start_walk_to(QPoint(target_x, target_y), "散步")
 
     def toggle_follow_cursor(self) -> None:
+        """切换自动跟随鼠标，并立即持久化开关状态。"""
+
         self.follow_cursor_enabled = not self.follow_cursor_enabled
         self.config.follow_cursor = self.follow_cursor_enabled
         save_config(self.config, self.config_path)
@@ -262,6 +390,8 @@ class PetWindow(QWidget):
         self._persist_position()
 
     def set_scale(self, scale: float) -> None:
+        """以窗口中心为锚点缩放，避免缩放时角色明显跳位。"""
+
         old_center = self.geometry().center()
         self.config.scale = max(MIN_SCALE, min(MAX_SCALE, round(scale, 2)))
         self._resize_to_scale()
@@ -279,25 +409,56 @@ class PetWindow(QWidget):
         self._apply_window_flags(show_after=True)
 
     def paintEvent(self, _event) -> None:
+        """依次绘制角色、粒子和不参与逻辑画布缩放的文字气泡。"""
+
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
+        painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
         painter.scale(self.width() / BASE_WIDTH, self.height() / BASE_HEIGHT)
         self._draw_pet(painter)
         self._draw_particles(painter)
+        painter.resetTransform()
         self._draw_bubble(painter)
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.LeftButton:
+            # 按下时只进入候选拖拽；移动超过 4 像素后才算真正拖动。
             self.dragging = True
             self.drag_started = False
             self.press_global_pos = QPoint(event.globalPos())
             self.drag_offset = event.globalPos() - self.frameGeometry().topLeft()
+            self.last_drag_global_pos = QPoint(event.globalPos())
+            self.last_drag_event_at = time.monotonic()
+            self.drag_speed = 0.0
+            self.motion_pose = "idle"
+            self.run_frame_position = 0.0
             event.accept()
             return
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
         if self.dragging and event.buttons() & Qt.LeftButton:
+            now = time.monotonic()
+            elapsed = max(0.001, now - self.last_drag_event_at)
+            delta = event.globalPos() - self.last_drag_global_pos
+            instant_speed = math.hypot(delta.x(), delta.y()) / elapsed
+            # 指数平滑可抑制鼠标事件间隔不均造成的速度抖动。
+            self.drag_speed = self.drag_speed * 0.62 + instant_speed * 0.38
+
+            # 垂直意图足够明显时优先播放跳跃或落地，而不是跑步帧。
+            if delta.y() < -7 and abs(delta.y()) > abs(delta.x()) * 0.45:
+                self.motion_pose = "jump"
+                self.motion_pose_until = now + 0.28
+                if self.frame % 4 == 0:
+                    self._spawn_particles("sparkle", 2, 150, 278)
+            elif delta.y() > 9 and abs(delta.y()) > abs(delta.x()) * 0.45:
+                self.motion_pose = "land"
+                self.motion_pose_until = now + DRAG_LAND_HOLD_SECONDS
+            elif now > self.motion_pose_until:
+                self.motion_pose = "run"
+
+            self.last_drag_global_pos = QPoint(event.globalPos())
+            self.last_drag_event_at = now
             if (event.globalPos() - self.press_global_pos).manhattanLength() > 4:
                 self.drag_started = True
             self._start_walk_to(event.globalPos() - self.drag_offset, seconds=0.0)
@@ -309,13 +470,19 @@ class PetWindow(QWidget):
     def mouseReleaseEvent(self, event) -> None:
         if event.button() == Qt.LeftButton and self.dragging:
             self.dragging = False
+            self.drag_speed = 0.0
             if not self.drag_started:
+                # 没有形成拖动时按轻点处理。
                 self.walk_target_pos = None
+                self.motion_pose = "idle"
                 self.poke()
                 self._persist_position()
             elif self.walk_target_pos is None:
                 self._persist_position()
             else:
+                # 拖动结束保留落地姿态，让动作有可读的收尾。
+                self.motion_pose = "land"
+                self.motion_pose_until = time.monotonic() + RELEASE_LAND_HOLD_SECONDS
                 self.mode_until = time.monotonic() + 0.8
                 self._spawn_particles("sparkle", 4, 150, 286)
             event.accept()
@@ -342,6 +509,8 @@ class PetWindow(QWidget):
         super().wheelEvent(event)
 
     def contextMenuEvent(self, event) -> None:
+        """按当前配置动态构造桌宠右键菜单。"""
+
         menu = QMenu(self)
 
         wave_action = menu.addAction("挥挥手")
@@ -411,12 +580,16 @@ class PetWindow(QWidget):
         event.accept()
 
     def _start_walk_to(self, target: QPoint, text: str = "", seconds: float = 1.5) -> None:
+        """设置移动目标；拖拽、散步和跟随鼠标共用该入口。"""
+
         self.walk_target_pos = self._clamp_window_pos(QPoint(target))
         self._set_mode("drag_walk", 0.4)
         if text and seconds > 0:
             self.say(text, seconds=seconds)
 
     def _clamp_window_pos(self, point: QPoint) -> QPoint:
+        """把目标位置限制在主屏幕可用区域内。"""
+
         screen = QApplication.primaryScreen()
         if not screen:
             return point
@@ -428,6 +601,8 @@ class PetWindow(QWidget):
         return QPoint(x, y)
 
     def _update_follow_cursor(self, now: float) -> None:
+        """按固定间隔检查鼠标距离，远离时才发起追赶。"""
+
         if not self.follow_cursor_enabled or self.dragging or self.mode == "sleep":
             return
         if now - self.last_follow_update < 0.24:
@@ -444,6 +619,8 @@ class PetWindow(QWidget):
         self.last_follow_update = now
 
     def _update_walk_motion(self) -> None:
+        """用距离比例和最小步长平滑追赶目标点。"""
+
         if self.walk_target_pos is None:
             self.walk_intensity = max(0.0, self.walk_intensity - 0.08)
             return
@@ -462,6 +639,7 @@ class PetWindow(QWidget):
                 self._persist_position()
             return
 
+        # 拖拽模式需要更紧跟鼠标，自动散步则使用较慢的追赶参数。
         catchup = DRAG_CATCHUP_FACTOR if self.dragging else WALK_CATCHUP_FACTOR
         min_step = DRAG_MIN_STEP if self.dragging else WALK_MIN_STEP
         step = min(distance, max(min_step, distance * catchup))
@@ -471,13 +649,22 @@ class PetWindow(QWidget):
 
         if abs(dx) > 2:
             self.walk_direction = 1 if dx > 0 else -1
-        self.walk_intensity = min(1.0, max(0.22, distance / 120.0))
+        # 强度同时参考剩余距离和鼠标速度，驱动帧率、起伏与尘埃。
+        distance_intensity = max(0.22, distance / 120.0)
+        speed_intensity = self.drag_speed / 920.0 if self.dragging else 0.0
+        self.walk_intensity = min(1.0, max(distance_intensity, speed_intensity))
+        cadence = step / 14.0 + self.walk_intensity * 0.18
+        self.walk_phase += min(1.35, max(0.38, cadence))
         self.mode = "drag_walk"
         self.mode_until = time.monotonic() + 0.25
-        if self.frame % 10 == 0:
+        if self.motion_pose not in ("jump", "land"):
+            self.motion_pose = "run"
+        if self.frame % (6 if self.walk_intensity > 0.72 else 10) == 0:
             self._spawn_particles("dust", 1, 150 - self.walk_direction * 42, 292)
 
     def _update_particles(self) -> None:
+        """更新粒子位置、重力和剩余寿命，并清除过期粒子。"""
+
         if not self.particles:
             return
 
@@ -493,6 +680,8 @@ class PetWindow(QWidget):
         self.particles = updated
 
     def _spawn_particles(self, kind: str, count: int, x: float, y: float) -> None:
+        """在指定逻辑坐标附近生成一组带随机速度的粒子。"""
+
         palettes = {
             "heart": [(255, 117, 136), (255, 151, 170), (255, 188, 199)],
             "star": [(255, 206, 85), (255, 236, 143), (255, 164, 87)],
@@ -518,6 +707,8 @@ class PetWindow(QWidget):
             )
 
     def _draw_pet(self, painter: QPainter) -> None:
+        """绘制角色整体浮动，并在图片缺失时使用矢量备用造型。"""
+
         bob = 0.0
         if self.mode == "dance":
             bob = math.sin(self.frame / 2.6) * 8
@@ -546,17 +737,28 @@ class PetWindow(QWidget):
         painter.restore()
 
     def _draw_sprite_pet(self, painter: QPainter) -> None:
-        target = QRectF(18, 22, BASE_WIDTH - 36, BASE_HEIGHT - 42)
+        """根据当前状态变换画布，并选择对应的完整角色图片。"""
+
+        window_scale = max(0.01, self.width() / BASE_WIDTH)
+        stage_top = max(42.0, 47.0 / window_scale)
+        target = QRectF(24, stage_top, BASE_WIDTH - 48, 340.0 - stage_top)
         if self.mode == "dance":
             painter.translate(math.sin(self.frame / 3.2) * 5, 0)
-            painter.rotate(math.sin(self.frame / 4.0) * 2.2)
+            painter.rotate(math.sin(self.frame / 4.0) * 3.2)
         elif self.mode == "drag_walk":
-            step = math.sin(self.frame / 1.8) * self.walk_intensity
+            # 围绕画布中心镜像整张图片，避免方向切换后位置偏移。
             painter.translate(BASE_WIDTH / 2, BASE_HEIGHT / 2)
             if self.walk_direction < 0:
                 painter.scale(-1, 1)
-            painter.rotate(step * 2.6)
-            painter.translate(-BASE_WIDTH / 2, -BASE_HEIGHT / 2 + abs(step) * 3.5)
+            if self.motion_pose == "run":
+                # V4 仅增加轻微起伏和前倾，不改变素材的腿长与透视。
+                cycle = self.run_frame_position / max(1, len(self.run_frames)) * math.tau
+                vertical_bounce = abs(math.sin(cycle)) * 2.2 * self.walk_intensity
+                lean = 1.2 + self.walk_intensity * 1.8
+                painter.rotate(lean)
+                painter.translate(-BASE_WIDTH / 2, -BASE_HEIGHT / 2 - vertical_bounce)
+            else:
+                painter.translate(-BASE_WIDTH / 2, -BASE_HEIGHT / 2)
         elif self.mode == "wave":
             painter.translate(math.sin(self.frame / 5.0) * 2.5, 0)
         elif self.mode == "curious":
@@ -594,25 +796,87 @@ class PetWindow(QWidget):
             painter.scale(1.0 + 0.025 * pulse, 1.0 + 0.025 * pulse)
             painter.translate(-center.x(), -center.y())
         elif self.mode == "sleep":
-            target = QRectF(24, 28, BASE_WIDTH - 48, BASE_HEIGHT - 54)
+            sleep_top = max(48.0, 49.0 / window_scale)
+            target = QRectF(32, sleep_top, BASE_WIDTH - 64, 340.0 - sleep_top)
 
         painter.setPen(Qt.NoPen)
         painter.setBrush(QColor(95, 74, 44, 42))
-        painter.drawEllipse(QRectF(68, 318, 144, 22))
+        shadow_width = 142.0
+        if self.mode == "jump" or self.motion_pose == "jump":
+            shadow_width = 104.0
+        elif self.motion_pose == "land":
+            shadow_width = 158.0
+        painter.drawEllipse(QRectF((BASE_WIDTH - shadow_width) / 2, 326, shadow_width, 18))
         if self.mode == "drag_walk":
             puff_alpha = int(26 + 40 * self.walk_intensity)
             painter.setBrush(QColor(255, 234, 174, puff_alpha))
-            puff_offset = math.sin(self.frame / 2.2) * 8
-            painter.drawEllipse(QRectF(82 + puff_offset, 318, 22, 9))
-            painter.drawEllipse(QRectF(180 - puff_offset, 320, 24, 8))
-        painter.drawPixmap(target, self.sprite_pixmap, QRectF(self.sprite_pixmap.rect()))
+            puff_offset = math.sin(self.walk_phase) * 8
+            if self.motion_pose != "jump":
+                painter.drawEllipse(QRectF(82 + puff_offset, 326, 22, 8))
+                painter.drawEllipse(QRectF(180 - puff_offset, 328, 24, 7))
+
+        pose = self._sprite_pose()
+        if pose == "run" and self.run_frames:
+            # 浮点帧位置支持不同 FPS，取整后循环映射到 12 张图片。
+            frame_index = int(self.run_frame_position) % len(self.run_frames)
+            pixmap = self.run_frames[frame_index]
+        else:
+            pixmap = self.action_pixmaps.get(pose)
+        if pixmap is None:
+            pixmap = self.sprite_pixmap
+        self._draw_fitted_pixmap(painter, pixmap, target, airborne=pose == "jump")
+
+    def _sprite_pose(self) -> str:
+        """把高层动作状态转换为需要显示的图片姿态。"""
+
+        if self.mode == "drag_walk":
+            if self.motion_pose in ("jump", "land") and time.monotonic() <= self.motion_pose_until:
+                return self.motion_pose
+            return "run"
+        if self.mode == "jump":
+            return "jump" if self._mode_progress() < 0.68 else "land"
+        if self.mode == "wave":
+            return "wave"
+        return "idle"
+
+    def _draw_fitted_pixmap(
+        self,
+        painter: QPainter,
+        pixmap: QPixmap,
+        stage: QRectF,
+        airborne: bool = False,
+    ) -> None:
+        if pixmap.isNull():
+            return
+
+        destination = self._fitted_destination(pixmap, stage, airborne)
+        painter.drawPixmap(destination, pixmap, QRectF(pixmap.rect()))
+
+    def _fitted_destination(
+        self,
+        pixmap: QPixmap,
+        stage: QRectF,
+        airborne: bool = False,
+    ) -> QRectF:
+        """保持图片宽高比，将角色底部对齐到舞台基线。"""
+
+        scale = min(stage.width() / pixmap.width(), stage.height() / pixmap.height())
+        width = pixmap.width() * scale
+        height = pixmap.height() * scale
+        left = stage.center().x() - width / 2
+        bottom = stage.bottom() - (12.0 if airborne else 0.0)
+        return QRectF(left, bottom - height, width, height)
 
     def _mode_progress(self) -> float:
+        """返回当前动作从 0 到 1 的归一化进度。"""
+
         now = time.monotonic()
         duration = max(0.001, self.mode_until - self.mode_started_at)
         return max(0.0, min(1.0, (now - self.mode_started_at) / duration))
 
     def _draw_particles(self, painter: QPainter) -> None:
+        """按粒子类型绘制爱心、星星或基础几何形状。"""
+
         if not self.particles:
             return
 
@@ -869,25 +1133,70 @@ class PetWindow(QWidget):
         painter.drawArc(QRectF(229, 149 + wave, 24, 27), 210 * 16, 90 * 16)
 
     def _draw_bubble(self, painter: QPainter) -> None:
+        """绘制内容自适应、文字居中且尾巴无拼接线的气泡。"""
+
         if not self.message or time.monotonic() > self.message_until:
             return
 
-        rect = QRectF(34, 4, 232, 46)
-        tail = QPolygonF([QPoint(204, 50), QPoint(222, 50), QPoint(213, 66)])
+        font = QFont(self.speech_font_family)
+        font.setPixelSize(15 if len(self.message) <= 8 else 14)
+        font.setWeight(QFont.Bold)
+        metrics = QFontMetrics(font)
+
+        available_width = max(80.0, self.width() - 12.0)
+        text_width = metrics.horizontalAdvance(self.message)
+        bubble_width = min(available_width, max(82.0, text_width + 30.0))
+        bubble_height = 36.0 if len(self.message) <= 8 else 40.0
+        visible_pet_top = self.height() * 0.36
+        bubble_top = max(2.0, visible_pet_top - bubble_height - 16.0)
+        rect = QRectF(
+            (self.width() - bubble_width) / 2.0,
+            bubble_top,
+            bubble_width,
+            bubble_height,
+        )
+        tail_x = rect.center().x() + min(22.0, rect.width() * 0.18)
+        radius = 10.0
+        tail_half_width = 7.0
+        tail_tip_y = rect.bottom() + 8.0
+
+        # 主体和尾巴使用同一条闭合路径，避免两个图形叠加产生横线。
+        bubble_path = QPainterPath()
+        bubble_path.moveTo(rect.left() + radius, rect.top())
+        bubble_path.lineTo(rect.right() - radius, rect.top())
+        bubble_path.quadTo(rect.right(), rect.top(), rect.right(), rect.top() + radius)
+        bubble_path.lineTo(rect.right(), rect.bottom() - radius)
+        bubble_path.quadTo(rect.right(), rect.bottom(), rect.right() - radius, rect.bottom())
+        bubble_path.lineTo(tail_x + tail_half_width, rect.bottom())
+        bubble_path.lineTo(tail_x, tail_tip_y)
+        bubble_path.lineTo(tail_x - tail_half_width, rect.bottom())
+        bubble_path.lineTo(rect.left() + radius, rect.bottom())
+        bubble_path.quadTo(rect.left(), rect.bottom(), rect.left(), rect.bottom() - radius)
+        bubble_path.lineTo(rect.left(), rect.top() + radius)
+        bubble_path.quadTo(rect.left(), rect.top(), rect.left() + radius, rect.top())
+        bubble_path.closeSubpath()
 
         painter.save()
-        painter.setPen(QPen(QColor(65, 54, 42, 42), 2))
-        painter.setBrush(QColor(255, 255, 255, 232))
-        painter.drawRoundedRect(rect, 14, 14)
-        painter.drawPolygon(tail)
+        painter.save()
+        painter.translate(0, 1.5)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(55, 43, 34, 28))
+        painter.drawPath(bubble_path)
+        painter.restore()
+
+        painter.setPen(QPen(QColor(65, 54, 42, 42), 1.2))
+        painter.setBrush(QColor(255, 255, 255, 242))
+        painter.drawPath(bubble_path)
 
         painter.setPen(QColor("#3f3328"))
-        painter.setFont(QFont("Sans Serif", 10))
-        painter.drawText(rect.adjusted(12, 5, -12, -5), Qt.AlignCenter | Qt.TextWordWrap, self.message)
+        painter.setFont(font)
+        painter.drawText(rect.adjusted(8, 0, -8, 0), Qt.AlignCenter | Qt.TextWordWrap, self.message)
         painter.restore()
 
 
 def create_tray_icon() -> QIcon:
+    """在没有外部图标依赖的情况下绘制一个托盘图标。"""
+
     pixmap = QPixmap(64, 64)
     pixmap.fill(Qt.transparent)
 
@@ -909,6 +1218,8 @@ def create_tray_icon() -> QIcon:
 
 
 def create_tray(app: QApplication, window: PetWindow) -> Optional[QSystemTrayIcon]:
+    """创建系统托盘及快捷动作；系统无托盘时返回 None。"""
+
     if not QSystemTrayIcon.isSystemTrayAvailable():
         return None
 
@@ -952,6 +1263,8 @@ def create_tray(app: QApplication, window: PetWindow) -> Optional[QSystemTrayIco
 
 
 def main(argv=None) -> int:
+    """配置高 DPI 支持，创建窗口和托盘并进入 Qt 事件循环。"""
+
     argv = sys.argv if argv is None else argv
     QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
     QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)

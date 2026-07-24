@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install CodexWindow Pet as a Linux desktop app and autostart entry."""
+"""将 CodexWindow Pet 安装为 Linux 桌面应用并启用开机自启动。"""
 
 import argparse
 from pathlib import Path
@@ -14,6 +14,8 @@ APP_NAME_ZH = "Codex 桌宠"
 
 
 def desktop_dir() -> Path:
+    """兼容中文和英文桌面目录名称。"""
+
     home = Path.home()
     for name in ("桌面", "Desktop"):
         candidate = home / name
@@ -23,6 +25,8 @@ def desktop_dir() -> Path:
 
 
 def write_file(path: Path, content: str, executable: bool = False) -> None:
+    """写入桌面入口，并按需补充可执行权限。"""
+
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content, encoding="utf-8")
     if executable:
@@ -31,6 +35,8 @@ def write_file(path: Path, content: str, executable: bool = False) -> None:
 
 
 def trust_desktop_shortcut(path: Path) -> None:
+    """在支持 gio 的桌面环境中将快捷方式标记为可信。"""
+
     gio = shutil.which("gio")
     if not gio:
         return
@@ -44,6 +50,8 @@ def trust_desktop_shortcut(path: Path) -> None:
 
 
 def launcher_path(project_root: Path) -> Path:
+    """优先启动成品程序，不存在时回退到源码兼容启动脚本。"""
+
     packaged = project_root / "CodexWindowPet"
     if packaged.exists() and packaged.stat().st_mode & stat.S_IXUSR:
         return packaged
@@ -55,6 +63,8 @@ def active_icon_path(project_root: Path) -> Path:
 
 
 def resolve_icon_source(project_root: Path, requested_icon: str = "") -> Path:
+    """解析用户指定图标，并把它同步为项目当前生效图标。"""
+
     active_icon = active_icon_path(project_root)
     if requested_icon:
         source = Path(requested_icon).expanduser()
@@ -78,6 +88,8 @@ def resolve_icon_source(project_root: Path, requested_icon: str = "") -> Path:
 
 
 def desktop_entry(project_root: Path, icon_path: Path, autostart: bool = False) -> str:
+    """生成 freedesktop 标准的 .desktop 文件内容。"""
+
     launcher = launcher_path(project_root)
     lines = [
         "[Desktop Entry]",
@@ -104,6 +116,8 @@ def desktop_entry(project_root: Path, icon_path: Path, autostart: bool = False) 
 
 
 def main() -> int:
+    """安装图标、应用入口、桌面快捷方式和自启动项。"""
+
     parser = argparse.ArgumentParser(description="Install CodexWindow Pet desktop integration.")
     parser.add_argument(
         "--icon",

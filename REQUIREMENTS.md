@@ -1,32 +1,214 @@
-# Requirements
+# CodexWindow Pet 需求与验收文档
 
-## Runtime
+本文档描述 CodexWindow Pet 当前版本的产品目标、功能要求、技术约束和验收标准。README 负责告诉用户如何使用；本文档用于指导后续开发、动画替换、打包和回归测试。
 
-- Python 3.8 or newer.
-- PyQt5 5.14 to 5.15, installed from `requirements.txt`.
-- A desktop session with GUI support.
-- Pillow is only needed when regenerating image assets or icons; the checked-in app can run without it.
-- The packaged Linux executable `CodexWindowPet` can run without installing Python packages on a compatible Linux x86_64 desktop.
+## 1. 产品目标
 
-## Operating System Notes
+CodexWindow Pet 应作为轻量桌面伴侣运行在用户桌面上，保持可爱、清爽、低干扰，并通过流畅动作和简短反馈提供陪伴感。
 
-- Linux: X11 gives the most reliable transparent always-on-top behavior. Wayland support depends on the compositor.
-- Linux app integration uses standard `.desktop` files under `~/.local/share/applications` and `~/.config/autostart`.
-- Windows: transparent frameless window and tray icon are supported by Qt.
-- macOS: transparent frameless window is supported; first launch may require allowing the app from system privacy/security settings when packaged.
+核心目标：
 
-## Optional Packaging Tools
+1. 解压后可以直接启动，不要求普通用户配置开发环境。
+2. 桌宠尺寸适中，不遮挡主要桌面内容。
+3. 拖拽时角色不是静态图片平移，而是播放连续、方向正确的跑步动画。
+4. 常用交互应即时、稳定，并带有清晰但克制的视觉反馈。
+5. 项目结构、文档和注释应便于其他开发者继续维护。
 
-For a single executable build, install PyInstaller separately:
+## 2. 运行环境
+
+### 2.1 源码运行
+
+- Python `3.8` 或更高版本。
+- PyQt5 `>=5.14,<5.16`，以 `requirements.txt` 为准。
+- 具备图形桌面会话和 Qt 窗口支持。
+- Pillow 仅在重新生成或检查图片素材时需要，程序运行本身不依赖 Pillow。
+
+### 2.2 已打包程序
+
+- 根目录必须提供名为 `CodexWindowPet` 的 Linux x86_64 可执行程序。
+- 可执行程序必须包含运行所需的 `assets/` 资源。
+- 在兼容的 Linux x86_64 桌面环境中，用户无需安装 Python 或 PyQt5 即可启动。
+- Windows 和 macOS 发行包必须在对应目标系统上单独构建，不应直接复用 Linux 成品。
+
+## 3. 窗口要求
+
+- 窗口必须无边框、背景透明。
+- 默认启用窗口置顶，并允许用户关闭置顶。
+- 默认窗口尺寸约为 `174 x 223` 像素，对应基础画布 `280 x 360` 和默认缩放 `0.62`。
+- 缩放范围必须限制在 `0.42-1.20`，防止窗口过小或超出合理尺寸。
+- 透明度范围必须限制在 `0.55-1.00`。
+- 移动目标必须限制在主屏幕可用区域内，避免桌宠完全移出屏幕。
+- 关闭主窗口不应因托盘模式而意外结束整个应用；退出应由右键菜单或托盘菜单明确触发。
+
+## 4. 基础交互要求
+
+| 用户操作 | 必须产生的行为 |
+| --- | --- |
+| 左键轻点 | 触发摸头反馈、气泡文字和爱心粒子 |
+| 左键拖动 | 桌宠平滑追随鼠标并进入跑步状态 |
+| 向上拖动 | 短暂显示跳跃姿态 |
+| 向下拖动 | 显示落地姿态 |
+| 拖动后松开 | 保留不少于 `0.55` 秒的落地反馈 |
+| 左键双击 | 触发挥手动作 |
+| 鼠标滚轮 | 调整桌宠缩放比例 |
+| 鼠标进入窗口 | 空闲时进入好奇状态 |
+| 右键 | 打开动作和设置菜单 |
+
+右键菜单必须至少包含：挥手、打盹、摇一摇、散步、摸头、跳跃、害羞、转圈、投喂、放大、缩小、透明度、窗口置顶、跟随鼠标、回到右下角和退出。
+
+## 5. 运动与拖拽要求
+
+- 拖拽不应让窗口生硬地逐事件瞬移，应通过目标点追赶算法平滑移动。
+- 拖拽追赶系数使用 `0.72`，最小单次步长使用 `18.0`。
+- 自动散步追赶系数使用 `0.36`，最小单次步长使用 `6.5`。
+- 应对瞬时拖拽速度做平滑处理，降低输入事件抖动造成的速度突变。
+- 水平位移大于阈值时更新朝向；向右为 `1`，向左为 `-1`。
+- 向左跑动必须镜像完整角色，而不是只镜像或重绘单条腿。
+- `walk_intensity` 必须综合目标距离和拖拽速度，并限制在 `0.0-1.0`。
+- 到达目标点后应吸附到精确位置，停止跑动，并在非拖拽状态下保存位置。
+- 跟随鼠标功能应限频更新，鼠标距离桌宠较近时不应持续追赶。
+
+## 6. 动画素材要求
+
+### 6.1 当前运行素材
+
+- 动作素材目录：`assets/sprites/actions/`。
+- 必需单帧素材：`idle-v1.png`、`jump-v1.png`、`land-v1.png`。
+- 当前跑步素材目录：`assets/sprites/actions/run-cycle-v4/`。
+- V4 必须包含 `run-01.png` 到 `run-12.png` 共 12 张有序透明 PNG。
+- 历史 V5-V9 目录仅用于版本对比和素材备份，运行时不得自动加载。
+
+### 6.2 跑步动画质量
+
+- V4 跑步帧率应按 `26 + walk_intensity * 20` 计算，约为 `26-46 FPS`。
+- 跑步循环必须包含左脚领先、经过、右脚领先和接触阶段。
+- 同一方向奔跑时，两个跨步阶段必须由不同的腿领先，不能重复使用同一只前脚。
+- 左右脚掌允许有轻微透视差，但尺寸差距不能明显破坏角色比例。
+- 每一帧必须是完整、统一渲染的角色图片。
+- 身体、髋部、腿和脚之间不得出现明显拼接线、黑边、裁切边缘或光照断层。
+- 所有帧必须使用相同画布尺寸、角色中心、身体比例和脚底基线。
+- 跑动时可以增加轻微身体前倾和垂直起伏，但不得扭曲 V4 的腿长与身体比例。
+- 跳跃和落地期间暂停跑步帧推进，恢复跑步后继续正常循环。
+
+## 7. 动作状态要求
+
+- 全局动作状态至少包括：`idle`、`drag_walk`、`wave`、`sleep`、`dance`、`poke`、`jump`、`curious`、`shy`、`spin` 和 `feed`。
+- 拖拽运动姿态至少包括：`idle`、`run`、`jump` 和 `land`。
+- 状态持续时间必须使用单调时钟计算，避免系统时间调整导致动作异常。
+- 空闲时允许随机显示台词和触发轻量动作。
+- 用户主动触发的动作应覆盖空闲动作，并在持续时间结束后恢复待机。
+- 睡眠状态下不得自动跟随鼠标。
+
+## 8. 气泡与字体要求
+
+- 气泡必须位于角色头部上方，并在所有支持的缩放比例下尽量避免遮挡头部。
+- 气泡宽度应根据文字宽度动态计算，保留对称内边距。
+- 文字必须水平、垂直居中，并支持较长文本换行。
+- 短文本使用约 `15px` 字号，较长文本使用约 `14px` 字号。
+- 字体优先选择平台可用的中文楷体，并使用粗体显示。
+- 字体回退顺序为 `KaiTi`、`STKaiti`、`AR PL UKai CN`、`FZKai-Z03`、`Noto Serif CJK SC`、`serif`。
+- 圆角矩形和三角尾巴必须通过同一个 `QPainterPath` 绘制，连接处不能出现内部横线。
+- 气泡应有轻微阴影和低对比度描边，不能盖过角色本身。
+
+## 9. 粒子效果要求
+
+- 应支持爱心、星星、闪光、泡泡、点心和尘埃等粒子类型。
+- 粒子必须具有有限生命周期，并在过期后从列表移除。
+- 粒子透明度应随剩余生命周期降低。
+- 跑步尘埃的生成频率可以随 `walk_intensity` 增加，但不得导致明显性能下降。
+
+## 10. 配置与持久化要求
+
+- 默认配置路径：`~/.codexwindow-pet.json`。
+- 必须保存：窗口 `x/y`、缩放、透明度、置顶、跟随鼠标和样式版本。
+- 配置字段必须经过类型转换、范围限制和默认值回退。
+- JSON 缺失、损坏或内容非法时，程序必须使用默认配置启动，不能崩溃。
+- 保存时先写入临时文件，再原子替换正式文件，降低配置中途损坏风险。
+- 旧样式版本的异常尺寸配置应迁移到当前默认尺寸。
+
+## 11. Linux 桌面集成要求
+
+安装脚本 `scripts/install_linux_app.py` 必须：
+
+1. 优先使用根目录的 `CodexWindowPet`，不存在时回退到 `scripts/start_pet.sh`。
+2. 创建标准 `.desktop` 应用菜单入口。
+3. 创建 `~/.config/autostart/` 开机自启动项。
+4. 创建中文“桌面”或英文 `Desktop` 目录中的快捷方式。
+5. 安装当前图标到 `~/.local/share/icons/`。
+6. 支持通过 `--icon` 参数切换预设或自定义 PNG 图标。
+7. 在支持 `gio` 的桌面环境中尝试将桌面快捷方式标记为可信。
+
+卸载脚本只能删除由安装脚本创建的桌面集成文件，不得删除项目目录、用户配置或其他应用文件。
+
+## 12. 图标要求
+
+- 当前生效图标：`assets/icons/codexwindow-pet.png`。
+- 必须保留上一版图标：`assets/icons/codexwindow-pet-v1.png`。
+- 必须保留新版图标备份：`assets/icons/codexwindow-pet-v2.png`。
+- 推荐图标格式为透明背景 PNG，尺寸为 `512 x 512`。
+- 更换图标后，安装脚本必须同步更新应用菜单、桌面快捷方式和自启动项所引用的图标。
+
+## 13. 性能与稳定性要求
+
+- 主动画计时器目标间隔约为 `16 ms`。
+- 单次更新时间增量必须设置上限，避免窗口阻塞恢复后动画突然跳跃。
+- 绘制必须启用抗锯齿和高质量图片缩放。
+- 缺少某张动作图片时应回退到默认角色图，而不是崩溃。
+- 系统不支持托盘时，主窗口仍应正常运行。
+- 程序退出或位置稳定后应正确保存配置。
+
+## 14. 测试与验收
+
+每次修改代码、配置或动画素材后至少执行：
 
 ```bash
-python -m pip install pyinstaller
+python3 -m py_compile codex_pet/main.py codex_pet/config.py
+python3 -m unittest discover -s tests -v
+git diff --check
 ```
 
-Then build from the project root:
+自动化测试必须覆盖：
+
+- 默认配置加载。
+- 非法字段范围限制。
+- 损坏 JSON 回退。
+- 旧配置迁移。
+- 配置保存与重新加载。
+- V4 跑步目录存在 12 张完整可读取图片。
+
+发布可执行程序前还必须执行无界面烟雾测试，确认程序可以持续运行且没有启动崩溃：
 
 ```bash
-pyinstaller --noconsole --onefile --name CodexWindowPet --add-data assets:assets run_pet.py
+timeout 5s env QT_QPA_PLATFORM=offscreen ./CodexWindowPet
 ```
 
-Build artifacts are intentionally ignored by `.gitignore`.
+命令因 `timeout` 返回 `124` 代表程序成功运行满 5 秒。
+
+## 15. 打包与分发要求
+
+标准 Linux 单文件构建命令：
+
+```bash
+pyinstaller \
+  --noconsole \
+  --onefile \
+  --name CodexWindowPet \
+  --add-data assets:assets \
+  run_pet.py
+```
+
+分发前必须确认：
+
+1. 根目录 `CodexWindowPet` 具有执行权限。
+2. 打包程序能找到所有图标和动作资源。
+3. README、REQUIREMENTS 和实际代码参数一致。
+4. `.gitignore` 已忽略虚拟环境、缓存、日志和构建中间产物。
+5. 根目录成品程序有意纳入分发，不应被 `.gitignore` 排除。
+6. 公开仓库包含合适的 LICENSE，并确认所有素材具备再分发授权。
+
+## 16. 平台说明
+
+- Linux X11：透明窗口、全局坐标和置顶行为最可靠。
+- Linux Wayland：窗口置顶、全局位置和托盘能力依赖合成器实现。
+- Windows：PyQt5 支持透明无边框窗口和托盘，但需在 Windows 上重新构建验证。
+- macOS：可以从源码运行，打包后可能需要处理系统安全授权和签名。
