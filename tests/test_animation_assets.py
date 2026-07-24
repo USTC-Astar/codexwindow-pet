@@ -24,21 +24,28 @@ class AnimationAssetTests(unittest.TestCase):
         self.assertTrue(all(not image.isNull() for image in images))
         self.assertEqual({(image.width(), image.height()) for image in images}, {(512, 512)})
 
-    def test_interactions_contain_twelve_frame_cycles(self):
+    def test_interactions_contain_expected_frame_cycles(self):
         action_root = Path(__file__).resolve().parent.parent / "assets" / "sprites" / "actions"
         for action in ("wave", "sleep", "dance", "poke", "curious", "shy", "spin", "feed"):
             frame_root = action_root / f"{action}-cycle"
             names = [path.name for path in sorted(frame_root.glob("frame-*.png"))]
-            self.assertEqual(names, [f"frame-{index:02d}.png" for index in range(1, 13)])
+            frame_count = 16 if action == "spin" else 12
+            self.assertEqual(
+                names,
+                [f"frame-{index:02d}.png" for index in range(1, frame_count + 1)],
+            )
             images = [QImage(str(frame_root / name)) for name in names]
             self.assertTrue(all(not image.isNull() for image in images))
             self.assertEqual({(image.width(), image.height()) for image in images}, {(512, 512)})
+            if action == "spin":
+                self.assertGreaterEqual(len({image.bits().asstring(image.byteCount()) for image in images}), 8)
 
     def test_builtin_cow_and_legacy_xiaojuzi_actions_are_kept(self):
         root = Path(__file__).resolve().parent.parent / "assets"
         cow_actions = root / "pets" / "cow" / "sprites" / "actions"
         self.assertTrue((root / "pets" / "cow" / "sprites" / "cute-pet.png").is_file())
         self.assertEqual(len(list((cow_actions / "run-cycle-v4").glob("run-*.png"))), 16)
+        self.assertEqual(len(list((cow_actions / "spin-cycle").glob("frame-*.png"))), 16)
         for name in ("jump-v1.png", "drop-v1.png", "victory-v1.png"):
             image = QImage(str(cow_actions / name))
             self.assertFalse(image.isNull())

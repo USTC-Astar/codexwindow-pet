@@ -12,6 +12,7 @@ from codex_pet.pet_maker import (
     INTERACTION_ACTIONS,
     RUN_FRAME_COUNT,
     apply_ai_sprite_sheets,
+    apply_turn_sprite_sheet,
     generate_pet_pack,
     safe_pack_name,
 )
@@ -146,6 +147,45 @@ class PetMakerTests(unittest.TestCase):
             manifest = json.loads((result.pack_root / "manifest.json").read_text(encoding="utf-8"))
             self.assertEqual(manifest["generator"], "image-to-image-v1")
             self.assertEqual(manifest["image_model"], "test-image-model")
+
+    def test_apply_turn_sprite_sheet_creates_true_view_sequence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pack_root = root / "pack"
+            (pack_root / "sprites" / "actions").mkdir(parents=True)
+            (pack_root / "manifest.json").write_text("{}\n", encoding="utf-8")
+
+            turn_sheet = Image.new("RGB", (800, 400), (0, 255, 0))
+            draw = ImageDraw.Draw(turn_sheet)
+            for index in range(8):
+                column = index % 4
+                row = index // 4
+                left = column * 200 + 45 + index * 2
+                top = row * 200 + 24
+                draw.rounded_rectangle(
+                    (left, top, left + 96 + index * 2, top + 150),
+                    radius=18,
+                    fill=(35 + index * 22, 80 + index * 8, 220 - index * 18),
+                )
+            turn_sheet_path = root / "turn.png"
+            turn_sheet.save(turn_sheet_path)
+
+            apply_turn_sprite_sheet(pack_root, turn_sheet_path)
+
+            spin_root = pack_root / "sprites" / "actions" / "spin-cycle"
+            frames = sorted(spin_root.glob("frame-*.png"))
+            self.assertEqual(len(frames), 16)
+            images = [Image.open(path).convert("RGBA") for path in frames]
+            try:
+                self.assertTrue(all(image.size == (512, 512) for image in images))
+                self.assertGreaterEqual(len({image.tobytes() for image in images}), 8)
+            finally:
+                for image in images:
+                    image.close()
+
+            manifest = json.loads((pack_root / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["spin_frame_count"], 16)
+            self.assertEqual(manifest["spin_views"], 8)
 
 
 if __name__ == "__main__":

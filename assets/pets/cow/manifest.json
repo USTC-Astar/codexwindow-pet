@@ -22,5 +22,7 @@
     512,
     512
   ],
-  "image_model": "gpt-image-2"
+  "image_model": "gpt-image-2",
+  "spin_frame_count": 16,
+  "spin_views": 8
 }

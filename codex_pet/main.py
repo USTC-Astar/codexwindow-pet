@@ -71,8 +71,10 @@ STROLL_MAX_STEP = 3.4
 TOPMOST_RAISE_SECONDS = 1.2
 
 # 跳跃/落地姿态需要保留一段时间，避免只闪过一帧。
-DRAG_LAND_HOLD_SECONDS = 0.42
-RELEASE_LAND_HOLD_SECONDS = 0.55
+DRAG_JUMP_HOLD_SECONDS = 0.72
+DRAG_LAND_HOLD_SECONDS = 0.82
+RELEASE_JUMP_HOLD_SECONDS = 0.68
+RELEASE_LAND_HOLD_SECONDS = 0.88
 
 # 空闲时随机显示的短句。
 MESSAGES = [
@@ -164,6 +166,8 @@ class PetWindow(QWidget):
         self.last_tick_at = time.monotonic()
         self.motion_pose = "idle"
         self.motion_pose_until = 0.0
+        self.last_drag_vertical_pose = ""
+        self.last_drag_vertical_at = 0.0
         self.drag_speed = 0.0
         self.last_drag_global_pos = QPoint()
         self.last_drag_event_at = 0.0
@@ -766,6 +770,8 @@ class PetWindow(QWidget):
             self.last_drag_event_at = time.monotonic()
             self.drag_speed = 0.0
             self.motion_pose = "idle"
+            self.last_drag_vertical_pose = ""
+            self.last_drag_vertical_at = 0.0
             self.run_frame_position = 0.0
             event.accept()
             return
@@ -781,14 +787,18 @@ class PetWindow(QWidget):
             self.drag_speed = self.drag_speed * 0.62 + instant_speed * 0.38
 
             # 垂直意图足够明显时优先播放跳跃或落地，而不是跑步帧。
-            if delta.y() < -7 and abs(delta.y()) > abs(delta.x()) * 0.45:
+            if delta.y() < -4 and abs(delta.y()) > abs(delta.x()) * 0.38:
                 self.motion_pose = "jump"
-                self.motion_pose_until = now + 0.28
+                self.motion_pose_until = now + DRAG_JUMP_HOLD_SECONDS
+                self.last_drag_vertical_pose = "jump"
+                self.last_drag_vertical_at = now
                 if self.frame % 4 == 0:
                     self._spawn_particles("sparkle", 2, 150, 278)
-            elif delta.y() > 9 and abs(delta.y()) > abs(delta.x()) * 0.45:
+            elif delta.y() > 5 and abs(delta.y()) > abs(delta.x()) * 0.38:
                 self.motion_pose = "drop"
                 self.motion_pose_until = now + DRAG_LAND_HOLD_SECONDS
+                self.last_drag_vertical_pose = "drop"
+                self.last_drag_vertical_at = now
             elif now > self.motion_pose_until:
                 self.motion_pose = "run"
 
@@ -820,10 +830,21 @@ class PetWindow(QWidget):
                 self._persist_position()
             else:
                 # 拖动结束保留落地姿态，让动作有可读的收尾。
-                release_pose = "drop" if self.motion_pose == "drop" else "land"
+                now = time.monotonic()
+                recent_vertical_pose = (
+                    self.last_drag_vertical_pose
+                    if now - self.last_drag_vertical_at <= 0.95
+                    else ""
+                )
+                release_pose = "drop" if recent_vertical_pose == "drop" else "land"
                 self.motion_pose = release_pose
-                self.motion_pose_until = time.monotonic() + RELEASE_LAND_HOLD_SECONDS
-                self.mode_until = time.monotonic() + 0.8
+                hold_seconds = (
+                    RELEASE_LAND_HOLD_SECONDS
+                    if release_pose == "drop"
+                    else RELEASE_JUMP_HOLD_SECONDS
+                )
+                self.motion_pose_until = now + hold_seconds
+                self.mode_until = now + hold_seconds + 0.16
                 self._spawn_particles("sparkle", 4, 150, 286)
             event.accept()
             return
@@ -977,7 +998,11 @@ class PetWindow(QWidget):
         rect = screen.availableGeometry()
         margin = 6
         x = max(rect.left() + margin, min(point.x(), rect.right() - self.width() - margin))
-        y = max(rect.top() + margin, min(point.y(), rect.bottom() - self.height() - margin))
+        # 窗口上半部包含气泡和透明留白。按角色真实可见顶部限制位置，
+        # 允许透明区域移出屏幕，角色本体才能真正贴近屏幕上沿。
+        visible_top_px = self.visible_pet_top_logical * self._window_scale()
+        min_y = rect.top() + margin - round(visible_top_px)
+        y = max(min_y, min(point.y(), rect.bottom() - self.height() - margin))
         return QPoint(x, y)
 
     def _update_follow_cursor(self, now: float) -> None:
@@ -1193,18 +1218,9 @@ class PetWindow(QWidget):
             painter.scale(0.985, 0.985)
             painter.translate(-center.x(), -center.y())
         elif self.mode == "spin":
-            center = target.center()
             turn_phase = self._mode_progress() * math.tau
             painter.translate(0, -abs(math.sin(turn_phase)) * 2.5)
-            # 新素材的 spin-cycle 已包含正面收窄、背面镜像和再次展开。
-            # 旧素材没有序列时，运行时使用同样的水平透视回退。
-            if not self.action_sequences.get("spin"):
-                width_scale = max(0.12, abs(math.cos(turn_phase)))
-                if math.cos(turn_phase) < 0:
-                    width_scale *= -1
-                painter.translate(center.x(), center.y())
-                painter.scale(width_scale, 1.0)
-                painter.translate(-center.x(), -center.y())
+            # 转身素材本身包含正面、侧面和背面，不再对图片做纸片式压扁。
         elif self.mode == "feed":
             center = target.center()
             pulse = math.sin(self._mode_progress() * math.pi * 2)
@@ -1243,9 +1259,6 @@ class PetWindow(QWidget):
             pixmap = self._action_pixmap(pose)
         if pixmap is None:
             pixmap = self.sprite_pixmap
-        if self.mode == "spin":
-            turn_depth = abs(math.cos(self._mode_progress() * math.tau))
-            painter.setOpacity(0.88 + turn_depth * 0.12)
         self._draw_fitted_pixmap(painter, pixmap, target, airborne=pose == "jump")
 
     def _action_pixmap(self, pose: str) -> Optional[QPixmap]:
@@ -1319,17 +1332,27 @@ class PetWindow(QWidget):
         stage: QRectF,
         airborne: bool = False,
     ) -> QRectF:
-        """保持图片宽高比，将角色底部对齐到舞台基线。"""
+        """按真实可见边界缩放角色，并将主体底部对齐到舞台基线。"""
 
-        scale = min(stage.width() / pixmap.width(), stage.height() / pixmap.height())
+        alpha_bounds = self.pixmap_alpha_bounds.get(int(pixmap.cacheKey()))
+        if not alpha_bounds or alpha_bounds.width() <= 0 or alpha_bounds.height() <= 0:
+            alpha_bounds = QRectF(pixmap.rect())
+        scale = min(
+            stage.width() / alpha_bounds.width(),
+            stage.height() / alpha_bounds.height(),
+        )
         if airborne:
-            # 跳跃会额外上移和纵向拉伸，预留安全边距避免头顶越出窗口。
-            scale *= 0.88
+            # 跳跃还会整体上移，略微收小以给耳朵和头顶留出安全边距。
+            scale *= 0.92
         width = pixmap.width() * scale
         height = pixmap.height() * scale
-        left = stage.center().x() - width / 2
+        visible_width = alpha_bounds.width() * scale
+        visible_height = alpha_bounds.height() * scale
+        visible_left = stage.center().x() - visible_width / 2
         bottom = stage.bottom() - (5.0 if airborne else 0.0)
-        return QRectF(left, bottom - height, width, height)
+        left = visible_left - alpha_bounds.left() * scale
+        top = bottom - visible_height - alpha_bounds.top() * scale
+        return QRectF(left, top, width, height)
 
     def _mode_progress(self) -> float:
         """返回当前动作从 0 到 1 的归一化进度。"""

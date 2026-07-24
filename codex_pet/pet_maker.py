@@ -627,6 +627,41 @@ def apply_ai_sprite_sheets(
     )
 
 
+def apply_turn_sprite_sheet(pack_root: Path, turn_sheet_path: Path) -> None:
+    """将八方向角色图整理成十六帧真实 3D 转身序列。"""
+
+    pack_root = Path(pack_root)
+    action_root = pack_root / "sprites" / "actions"
+    cycle_root = action_root / "spin-cycle"
+    cycle_root.mkdir(parents=True, exist_ok=True)
+    views = extract_sprite_sheet(turn_sheet_path, 4, 2)
+    if len(views) != 8:
+        raise ValueError("转身精灵表必须包含 4 x 2 共 8 个方向。")
+
+    for old_frame in cycle_root.glob("frame-*.png"):
+        old_frame.unlink()
+
+    frames = []
+    for index, current in enumerate(views):
+        following = views[(index + 1) % len(views)]
+        frames.append(current)
+        # 相邻视角的半程帧只承担短暂过渡，使八方向切换更连贯。
+        frames.append(Image.blend(current, following, 0.5))
+    for index, frame in enumerate(frames, start=1):
+        frame.save(cycle_root / f"frame-{index:02d}.png")
+    frames[0].save(action_root / "spin-v1.png")
+
+    manifest_path = pack_root / "manifest.json"
+    if manifest_path.is_file():
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["spin_frame_count"] = len(frames)
+        manifest["spin_views"] = 8
+        manifest_path.write_text(
+            json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+
+
 def generate_pet_pack(
     source_path: Path,
     output_root: Path = USER_PET_ROOT,

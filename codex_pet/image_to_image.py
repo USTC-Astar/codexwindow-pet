@@ -12,7 +12,13 @@ from urllib.request import Request, urlopen
 
 from PIL import Image, ImageOps
 
-from .pet_maker import USER_PET_ROOT, PetBuildResult, apply_ai_sprite_sheets, generate_pet_pack
+from .pet_maker import (
+    USER_PET_ROOT,
+    PetBuildResult,
+    apply_ai_sprite_sheets,
+    apply_turn_sprite_sheet,
+    generate_pet_pack,
+)
 
 
 IMAGE_API_CONFIG_PATH = Path.home() / ".config" / "codexwindow-pet" / "image-api.json"
@@ -157,6 +163,16 @@ Composition: exact regular 4x4 grid, equal square cells, one centered complete c
 Constraints: preserve face, colors, markings, clothes, accessories, proportions and rendering style; genuine pose changes in every frame; both feet similar in size; no static sliding pose, mirrored duplicate-only cycle, text, labels, numbers, borders, watermark, extra characters or external hands."""
 
 
+def _turn_sheet_prompt() -> str:
+    return """Use case: identity-preserve
+Asset type: desktop pet 3D turn animation sprite sheet
+Primary request: Use the input image as the sole identity reference. Create an exact 4 columns by 2 rows sprite sheet showing one complete 360-degree turn with eight genuinely different body views.
+Views in reading order: front; front-right three-quarter; exact right profile; back-right three-quarter; exact back with face hidden; back-left three-quarter; exact left profile; front-left three-quarter. Keep the character upright in a neutral pose; only viewing angle changes.
+Scene/backdrop: perfectly flat bright chroma green #00ff00 in every cell, no floor, shadow, gradient, texture or scenery.
+Composition: exact regular 4x2 grid, equal square cells, one centered complete character per cell, identical scale and stable feet baseline, nothing cropped.
+Constraints: preserve identity, colors, markings, clothes, accessories and proportions; true back and side views with 3D volume, not horizontally squashed front images; no text, labels, numbers, borders, watermark, extra characters or external hands."""
+
+
 def generate_ai_pet_pack(
     source_path: Path,
     api_key: str,
@@ -193,12 +209,18 @@ def generate_ai_pet_pack(
     action_sheet_path = source_root / "ai-actions-sheet.png"
     action_sheet_path.write_bytes(action_sheet)
 
-    report(58, "正在生成跑步动作")
+    report(48, "正在生成跑步动作")
     run_sheet = _request_image_edit(source_bytes, _run_sheet_prompt(), api_key, model)
     run_sheet_path = source_root / "ai-run-sheet.png"
     run_sheet_path.write_bytes(run_sheet)
 
-    report(90, "正在整理动画帧")
+    report(76, "正在生成立体转身")
+    turn_sheet = _request_image_edit(source_bytes, _turn_sheet_prompt(), api_key, model)
+    turn_sheet_path = source_root / "ai-turn-sheet.png"
+    turn_sheet_path.write_bytes(turn_sheet)
+
+    report(92, "正在整理动画帧")
     apply_ai_sprite_sheets(result.pack_root, action_sheet_path, run_sheet_path, model=model)
+    apply_turn_sprite_sheet(result.pack_root, turn_sheet_path)
     report(100, "角色动作生成完成")
     return result
