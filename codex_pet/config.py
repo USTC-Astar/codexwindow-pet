@@ -8,12 +8,12 @@ from typing import Optional
 
 # 配置保存在用户主目录，不写入项目文件夹，便于直接分发项目。
 DEFAULT_CONFIG_PATH = Path.home() / ".codexwindow-pet.json"
-CONFIG_STYLE_VERSION = 3
+CONFIG_STYLE_VERSION = 4
 
 # 缩放和透明度都必须限制范围，避免错误配置让窗口不可见或过大。
 DEFAULT_SCALE = 0.62
 MIN_SCALE = 0.42
-MAX_SCALE = 1.2
+MAX_SCALE = 1.65
 MIN_OPACITY = 0.55
 MAX_OPACITY = 1.0
 
@@ -28,6 +28,8 @@ class PetConfig:
     opacity: float = 0.98
     always_on_top: bool = True
     follow_cursor: bool = False
+    builtin_pet: str = "xiaojuzi"
+    pet_pack: Optional[str] = None
     style_version: int = CONFIG_STYLE_VERSION
 
 
@@ -44,6 +46,10 @@ def normalize_config(config: PetConfig) -> PetConfig:
     config.opacity = round(clamp(float(config.opacity), MIN_OPACITY, MAX_OPACITY), 2)
     config.always_on_top = bool(config.always_on_top)
     config.follow_cursor = bool(config.follow_cursor)
+    config.builtin_pet = str(config.builtin_pet).strip().lower()
+    if config.builtin_pet not in {"xiaojuzi", "cow"}:
+        config.builtin_pet = "xiaojuzi"
+    config.pet_pack = str(config.pet_pack).strip() if config.pet_pack else None
     config.style_version = CONFIG_STYLE_VERSION
     return config
 
@@ -82,6 +88,8 @@ def load_config(path: Path = DEFAULT_CONFIG_PATH) -> PetConfig:
         opacity=raw.get("opacity", 0.98),
         always_on_top=raw.get("always_on_top", True),
         follow_cursor=raw.get("follow_cursor", False),
+        builtin_pet=raw.get("builtin_pet", "xiaojuzi"),
+        pet_pack=raw.get("pet_pack"),
         style_version=style_version,
     )
     return normalize_config(config)

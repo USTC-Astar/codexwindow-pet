@@ -1,0 +1,26 @@
+{
+  "format_version": 1,
+  "display_name": "牛",
+  "source_file": "牛.jpeg",
+  "created_at": "2026-07-24T12:14:07.661973+00:00",
+  "generator": "image-to-image-v1",
+  "background_removed": true,
+  "segmentation_method": "grabcut-largest-subject",
+  "run_frame_count": 16,
+  "action_frame_count": 12,
+  "interaction_actions": [
+    "wave",
+    "sleep",
+    "dance",
+    "poke",
+    "curious",
+    "shy",
+    "spin",
+    "feed"
+  ],
+  "canvas_size": [
+    512,
+    512
+  ],
+  "image_model": "gpt-image-2"
+}

@@ -21,7 +21,18 @@ class ConfigTests(unittest.TestCase):
     def test_save_and_load_roundtrip(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "pet.json"
-            save_config(PetConfig(x=10, y=20, scale=1.2, opacity=0.75, always_on_top=False), path)
+            save_config(
+                PetConfig(
+                    x=10,
+                    y=20,
+                    scale=1.2,
+                    opacity=0.75,
+                    always_on_top=False,
+                    builtin_pet="cow",
+                    pet_pack="/tmp/example-pet",
+                ),
+                path,
+            )
             config = load_config(path)
 
         self.assertEqual(config.x, 10)
@@ -30,6 +41,8 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(config.opacity, 0.75)
         self.assertFalse(config.always_on_top)
         self.assertFalse(config.follow_cursor)
+        self.assertEqual(config.builtin_pet, "cow")
+        self.assertEqual(config.pet_pack, "/tmp/example-pet")
 
     def test_invalid_values_are_clamped(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -43,6 +56,14 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(config.scale, MAX_SCALE)
         self.assertEqual(config.opacity, MIN_OPACITY)
         self.assertFalse(config.always_on_top)
+
+    def test_unknown_builtin_pet_falls_back_to_xiaojuzi(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "pet.json"
+            path.write_text(json.dumps({"builtin_pet": "dragon"}), encoding="utf-8")
+            config = load_config(path)
+
+        self.assertEqual(config.builtin_pet, "xiaojuzi")
 
     def test_legacy_large_config_is_migrated_smaller(self):
         with tempfile.TemporaryDirectory() as tmp:

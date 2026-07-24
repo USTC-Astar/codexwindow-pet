@@ -12,6 +12,7 @@ ENV/
 # Packaging
 build/
 dist/
+/CodexWindowPet
 *.egg-info/
 .eggs/
 *.spec
@@ -43,3 +44,4 @@ Thumbs.db
 
 # Generated source images kept only for local iteration
 assets/raw/
+generated-pets/

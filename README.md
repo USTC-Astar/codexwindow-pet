@@ -10,11 +10,18 @@ CodexWindow Pet 是一个使用 Python 和 PyQt5 开发的轻量桌面宠物。�
 - 使用 `assets/sprites/actions/run-cycle-v4/` 中的 12 张完整角色帧播放跑步动画。
 - 拖动速度会影响跑步强度，V4 跑步序列约以 `26-46 FPS` 播放。
 - 向左移动时镜像整张角色帧，向右移动时使用原始朝向。
-- 向上拖动触发跳跃，向下拖动触发落地，松手后保留短暂落地缓冲。
+- 向上拖动触发腾空跳跃，向下拖动触发保留的叉腿落地动作，松手后保留短暂缓冲。
 - 支持挥手、散步、摸头、跳跃、害羞、转圈、投喂、打盹和摇一摇。
-- 支持跟随鼠标、窗口置顶、透明度调节和回到屏幕右下角。
-- 气泡文字优先使用粗体楷体，气泡主体和三角尾巴由同一条路径绘制。
-- 自动保存位置、缩放、透明度、置顶状态和跟随鼠标开关。
+- 导入角色会生成跑步序列以及挥手、睡觉、跳舞、摸头、好奇、害羞、旋转和投喂独立动作图。
+- 跟随鼠标以约 16 毫秒间隔更新目标，并使用速度限制与短时轨迹预测。
+- “始终显示在最前面”会周期性重新提升窗口层级，减少被其他窗口覆盖的情况。
+- 内置“角色工坊”：支持 AI 图生图和快速本地生成两种模式，完成后立即切换角色。
+- AI 图生图会基于同一 IP 生成真实挥手、打盹、跳舞、投喂等姿势，以及 16 帧左右脚交替跑步素材。
+- 每个互动动作使用 12 帧独立序列播放，动作、台词和粒子效果一一对应。
+- 内置小橘子和小奶牛两个完整角色，可通过右键菜单即时切换。
+- 经典比耶、腾空跳跃和叉腿落地素材独立保留，后续生成不会覆盖。
+- 气泡、字体、圆角、内边距和尾巴会随桌宠尺寸自适应，并为角色头顶预留独立空间。
+- 自动保存位置、缩放、透明度、置顶状态、跟随鼠标开关和当前角色素材包。
 - 支持 Linux 应用菜单、桌面快捷方式和开机自启动。
 - 保留 V1、V2 和当前生效图标，方便后续切换或替换。
 
@@ -67,7 +74,7 @@ python3 scripts/uninstall_linux_app.py
 | 左键轻点 | 摸摸头并显示爱心粒子 |
 | 左键拖动 | 桌宠追随鼠标位置并播放连续跑步动画 |
 | 向上拖动 | 切换到腾空跳跃姿态 |
-| 向下拖动 | 切换到落地缓冲姿态 |
+| 向下拖动 | 切换到经典叉腿落地姿态 |
 | 松开左键 | 停止追随并短暂播放落地动作 |
 | 左键双击 | 挥手 |
 | 鼠标滚轮 | 放大或缩小桌宠 |
@@ -76,7 +83,67 @@ python3 scripts/uninstall_linux_app.py
 | 托盘图标单击 | 挥手 |
 | 托盘图标右键 | 显示托盘菜单 |
 
-右键菜单还提供散步、跳跃、害羞、转圈、投喂、打盹、摇一摇、透明度、置顶、跟随鼠标和位置重置等功能。
+右键菜单还提供小橘子/小奶牛切换、比个耶、散步、跳跃、害羞、转圈、投喂、打盹、摇一摇、角色工坊、透明度、置顶、跟随鼠标和位置重置等功能。
+
+`转圈圈` 使用水平透视收窄、背面镜像、再次展开和同步阴影变化模拟绕竖轴转身，不再把整张二维图片当作平面木板旋转。
+
+## 从一张图片创建桌宠
+
+### 在应用内创建
+
+1. 右键桌宠并打开 `角色工坊`。
+2. 选择 `AI 图生图创建角色...`。
+3. 选择一张主体清晰的 PNG、JPG、JPEG、WEBP 或 BMP。
+4. 首次使用时输入自己的 OpenAI API 密钥并确认生成。
+5. 等待动作精灵表和跑步精灵表生成；进度窗口不会阻塞桌宠动画。
+6. 桌宠显示“新角色就位”后，新形象和全部动作会立即生效。
+
+AI 模式以导入图作为唯一身份参考，先生成 `4 x 3` 互动动作精灵表，再生成 `4 x 4` 跑步精灵表。程序会自动切格、移除色键背景、消除绿色边缘，并生成挥手、睡觉、跳舞、摸头、好奇、害羞、旋转和投喂各 12 帧动画，以及 16 帧跑步动画。角色身份、服装、配色和配件会写入同一素材包，`manifest.json` 会记录生成器和图像模型。
+
+API 密钥保存在 `~/.config/codexwindow-pet/image-api.json`，权限为 `0600`，不会写入项目目录、Git 仓库或角色素材包。也可以通过 `OPENAI_API_KEY` 环境变量提供密钥；`CODEX_PET_IMAGE_MODEL` 可覆盖默认模型，`CODEX_PET_IMAGE_API_URL` 可配置兼容 Images Edit 的服务地址。
+
+不方便联网时，可选择 `快速本地创建角色...`。本地模式仍会抠出主体并生成完整文件结构和多帧目录，但只使用连续形变，无法像图生图一样可靠地产生新的手势和被遮挡肢体。
+
+生成的角色保存在：
+
+```text
+~/.local/share/codexwindow-pet/pets/<角色名称>/
+```
+
+右键 `切换角色` 可以在小橘子和小奶牛之间切换。`角色工坊 -> 恢复默认角色` 会切回小橘子；选择 `打开角色素材目录` 可以查看和继续编辑生成结果。
+
+### 使用命令行创建
+
+```bash
+python3 scripts/create_pet_from_image.py /path/to/character.png
+```
+
+使用图生图模式：
+
+```bash
+export OPENAI_API_KEY="your-api-key"
+python3 scripts/create_pet_from_image.py /path/to/character.png --ai
+```
+
+指定名称和输出目录：
+
+```bash
+python3 scripts/create_pet_from_image.py \
+  /path/to/character.jpg \
+  --name "My Pet" \
+  --output-root ./generated-pets
+```
+
+如果图片已经包含希望保留的背景，可以增加 `--keep-background`。
+
+### 图片建议与能力边界
+
+- 角色主体应完整，尽量不要被图片边缘裁断。
+- 纯色或变化较小的背景最适合自动清理。
+- 已有透明背景的 PNG 会直接保留原透明通道。
+- 推荐正面或轻微侧身、四肢轮廓清楚的图片。
+
+本地模式无法推断被身体遮挡的另一只手脚，因此只适合作为快速预览和离线回退。正式角色推荐使用 AI 图生图模式；图像模型会先生成真实关键姿势，应用再将关键姿势整理成可循环播放的动作序列。
 
 ## 动画实现
 
@@ -85,7 +152,11 @@ python3 scripts/uninstall_linux_app.py
 拖拽时不会让窗口完全瞬移到鼠标位置，而是使用追赶系数平滑接近目标点：
 
 - 拖拽追赶系数：`0.72`
-- 自动散步追赶系数：`0.36`
+- 跟随采用帧率无关的指数响应：响应值 `14.0`，速度限制约 `620-2600 px/s`
+- 跟随目标刷新间隔：约 `16 ms`
+- 跟随停止距离：约 `30 px`
+- 跟随预测时间：约 `35 ms`，用于补偿高速移动时的输入延迟
+- 散步追赶系数：`0.10`，每帧限制在 `1.7-3.4 px`，保证散步动作不会一闪而过
 - 跑步播放速度：`26 + walk_intensity * 20 FPS`
 - 当前 V4 序列：12 张透明 PNG 完整帧
 
@@ -109,7 +180,9 @@ python3 scripts/uninstall_linux_app.py
   "opacity": 0.98,
   "always_on_top": true,
   "follow_cursor": false,
-  "style_version": 3
+  "builtin_pet": "xiaojuzi",
+  "pet_pack": "/home/user/.local/share/codexwindow-pet/pets/my-pet",
+  "style_version": 4
 }
 ```
 
@@ -151,19 +224,25 @@ codexwindow-pet/
 ├── codex_pet/
 │   ├── __init__.py
 │   ├── config.py                  # 配置读取、校验、迁移与保存
-│   └── main.py                    # 窗口、交互、动画、绘制和托盘
+│   ├── main.py                    # 窗口、交互、动画、绘制和托盘
+│   └── pet_maker.py               # 单图背景清理与动作素材生成器
 ├── assets/
 │   ├── icons/
 │   │   ├── codexwindow-pet.png    # 当前生效图标
 │   │   ├── codexwindow-pet-v1.png # 上一版图标
 │   │   └── codexwindow-pet-v2.png # 新版图标备份
+│   ├── pets/cow/                  # 内置小奶牛完整素材包
 │   └── sprites/
-│       ├── cute-pet.png           # 默认角色图
+│       ├── cute-pet.png           # 小橘子默认角色图
+│       ├── cute-pet-v1.png        # 保留的经典比耶原图
+│       ├── legacy/                # 历史跳跃、落地和比耶原素材
 │       └── actions/
 │           ├── idle-v1.png
 │           ├── run-v1.png
 │           ├── jump-v1.png
 │           ├── land-v1.png
+│           ├── drop-v1.png        # 向下拖动时的叉腿动作
+│           ├── victory-v1.png     # 右键“比个耶”动作
 │           ├── run-cycle-v4/      # 当前使用的 12 帧跑步序列
 │           │   ├── run-01.png
 │           │   ├── ...
@@ -174,12 +253,16 @@ codexwindow-pet/
 │           ├── run-cycle-v8/
 │           └── run-cycle-v9/
 ├── scripts/
+│   ├── create_pet_from_image.py   # 命令行角色工坊
 │   ├── install_linux_app.py       # 安装应用入口与开机自启动
 │   ├── start_pet.sh               # 可执行程序/源码兼容启动器
 │   └── uninstall_linux_app.py     # 卸载桌面集成文件
+├── examples/
+│   └── cow/                       # 干净牛角色与 4 x 4 跑步动作表示例
 └── tests/
     ├── test_animation_assets.py   # 动画帧完整性检查
-    └── test_config.py             # 配置读写与兼容性测试
+    ├── test_config.py             # 配置读写与兼容性测试
+    └── test_pet_maker.py          # 单图生成、透明背景与帧差异测试
 ```
 
 ## 修改桌宠
@@ -233,7 +316,9 @@ MESSAGES = [
 5. `Noto Serif CJK SC`
 6. 系统 `serif` 兜底字体
 
-气泡文字使用粗体，短文本为 `15px`，较长文本为 `14px`。
+气泡文字使用粗体，短文本为 `15px`，较长文本为 `14px`。气泡位置读取当前动作 PNG 的真实 Alpha 边界，因此小橘子、小奶牛和自定义角色会使用不同间距；尾尖与角色顶部始终保留小幅安全距离。
+
+当前缩放范围为 `0.42-1.65`。放大时窗口、角色、气泡和字体同步缩放，小橘子不再受旧版 `1.2` 上限限制。
 
 ## 更换图标
 
@@ -272,12 +357,12 @@ python3 scripts/install_linux_app.py --icon /path/to/my-icon.png
 ## 测试
 
 ```bash
-python3 -m py_compile codex_pet/main.py codex_pet/config.py
+python3 -m py_compile codex_pet/main.py codex_pet/config.py codex_pet/pet_maker.py
 python3 -m unittest discover -s tests -v
 git diff --check
 ```
 
-当前测试覆盖配置默认值、异常配置回退、旧版本配置迁移、配置读写，以及 V4 跑步帧数量与图片完整性。
+当前测试覆盖配置读写与迁移、V4 跑步素材、单图素材包生成、多帧动作目录、AI 精灵表切分、色键背景清理、画布尺寸和帧差异。
 
 ## 打包
 
@@ -304,7 +389,7 @@ pyinstaller \
 install -m 755 dist/CodexWindowPet ./CodexWindowPet
 ```
 
-`build/`、`dist/` 和 `*.spec` 是构建产物，已由 `.gitignore` 忽略。根目录的 `CodexWindowPet` 是有意保留并用于分发的成品程序。
+`build/`、`dist/`、`*.spec` 和根目录的 `CodexWindowPet` 都属于构建产物，由 `.gitignore` 忽略。根目录程序仍会保留在本机文件夹中供直接分发；上传 GitHub 时建议把它作为 Release 附件发布，源码版本提交不再重复存储大型二进制文件。
 
 ## 上传 GitHub
 

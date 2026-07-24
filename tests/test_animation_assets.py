@@ -1,4 +1,4 @@
-"""当前启用的跑步动画素材完整性测试。"""
+"""当前启用的跑步与互动动画素材完整性测试。"""
 
 import unittest
 from pathlib import Path
@@ -23,6 +23,36 @@ class AnimationAssetTests(unittest.TestCase):
         images = [QImage(str(frame_root / name)) for name in names]
         self.assertTrue(all(not image.isNull() for image in images))
         self.assertEqual({(image.width(), image.height()) for image in images}, {(512, 512)})
+
+    def test_interactions_contain_twelve_frame_cycles(self):
+        action_root = Path(__file__).resolve().parent.parent / "assets" / "sprites" / "actions"
+        for action in ("wave", "sleep", "dance", "poke", "curious", "shy", "spin", "feed"):
+            frame_root = action_root / f"{action}-cycle"
+            names = [path.name for path in sorted(frame_root.glob("frame-*.png"))]
+            self.assertEqual(names, [f"frame-{index:02d}.png" for index in range(1, 13)])
+            images = [QImage(str(frame_root / name)) for name in names]
+            self.assertTrue(all(not image.isNull() for image in images))
+            self.assertEqual({(image.width(), image.height()) for image in images}, {(512, 512)})
+
+    def test_builtin_cow_and_legacy_xiaojuzi_actions_are_kept(self):
+        root = Path(__file__).resolve().parent.parent / "assets"
+        cow_actions = root / "pets" / "cow" / "sprites" / "actions"
+        self.assertTrue((root / "pets" / "cow" / "sprites" / "cute-pet.png").is_file())
+        self.assertEqual(len(list((cow_actions / "run-cycle-v4").glob("run-*.png"))), 16)
+        for name in ("jump-v1.png", "drop-v1.png", "victory-v1.png"):
+            image = QImage(str(cow_actions / name))
+            self.assertFalse(image.isNull())
+            self.assertEqual((image.width(), image.height()), (512, 512))
+
+        orange_actions = root / "sprites" / "actions"
+        for name in ("jump-v1.png", "drop-v1.png", "victory-v1.png"):
+            image = QImage(str(orange_actions / name))
+            self.assertFalse(image.isNull())
+            self.assertEqual((image.width(), image.height()), (512, 512))
+        legacy_root = root / "sprites" / "legacy"
+        self.assertTrue((legacy_root / "xiaojuzi-v-sign-original.png").is_file())
+        self.assertTrue((legacy_root / "xiaojuzi-jump-v4-original.png").is_file())
+        self.assertTrue((legacy_root / "xiaojuzi-drop-v4-original.png").is_file())
 
 
 if __name__ == "__main__":
