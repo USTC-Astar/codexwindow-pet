@@ -6,6 +6,7 @@
 """
 
 from dataclasses import dataclass
+import json
 import math
 import random
 import sys
@@ -627,6 +628,43 @@ class PetWindow(QWidget):
         self._set_mode("wave", 2.6)
         self.say(BUILTIN_PETS[pet_id][2], seconds=2.4)
 
+    @staticmethod
+    def _discover_user_pet_packs(root: Path = USER_PET_ROOT) -> List[Tuple[Path, str]]:
+        """读取用户素材目录，返回可以直接切换的有效角色包。"""
+
+        root = Path(root).expanduser()
+        if not root.is_dir():
+            return []
+        packs = []
+        for pack_root in root.iterdir():
+            if not pack_root.is_dir() or not PetWindow._is_valid_pet_pack(pack_root):
+                continue
+            display_name = pack_root.name
+            try:
+                manifest = json.loads((pack_root / "manifest.json").read_text(encoding="utf-8"))
+                display_name = str(manifest.get("display_name", display_name)).strip() or display_name
+            except (OSError, json.JSONDecodeError, TypeError):
+                pass
+            packs.append((pack_root.resolve(), display_name))
+        return sorted(packs, key=lambda item: (item[1].casefold(), item[0].name))
+
+    def switch_user_pet(self, pack_root: Path, display_name: str = "") -> None:
+        """切回已经生成的用户角色，不修改或删除该素材包。"""
+
+        pack_root = Path(pack_root).expanduser().resolve()
+        if not self._is_valid_pet_pack(pack_root):
+            self.say("这个角色素材不完整", seconds=2.2)
+            return
+        current_pack = Path(self.config.pet_pack).expanduser().resolve() if self.config.pet_pack else None
+        if current_pack == pack_root:
+            self.say("我就在这里", seconds=1.5)
+            return
+        self.config.pet_pack = str(pack_root)
+        save_config(self.config, self.config_path)
+        self._reload_pet_assets()
+        self._set_mode("wave", 2.6)
+        self.say(f"{display_name or pack_root.name}回来啦", seconds=2.4)
+
     def configure_image_api(self) -> bool:
         """配置图生图密钥和兼容接口地址，不写入项目或角色包。"""
 
@@ -907,6 +945,23 @@ class PetWindow(QWidget):
             action.setChecked(not self.config.pet_pack and self.config.builtin_pet == pet_id)
             action.triggered.connect(
                 lambda _checked=False, selected_pet=pet_id: self.switch_builtin_pet(selected_pet)
+            )
+
+        user_pets = self._discover_user_pet_packs()
+        user_menu = pet_menu.addMenu("我的角色")
+        if not user_pets:
+            empty_action = user_menu.addAction("暂无已生成角色")
+            empty_action.setEnabled(False)
+        current_pack = Path(self.config.pet_pack).expanduser().resolve() if self.config.pet_pack else None
+        for pack_root, display_name in user_pets:
+            action = user_menu.addAction(display_name)
+            action.setCheckable(True)
+            action.setChecked(current_pack == pack_root)
+            action.triggered.connect(
+                lambda _checked=False, selected_root=pack_root, selected_name=display_name: self.switch_user_pet(
+                    selected_root,
+                    selected_name,
+                )
             )
 
         menu.addSeparator()

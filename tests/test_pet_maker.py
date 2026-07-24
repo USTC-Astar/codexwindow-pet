@@ -14,6 +14,7 @@ from codex_pet.pet_maker import (
     apply_ai_sprite_sheets,
     apply_turn_sprite_sheet,
     generate_pet_pack,
+    remove_edge_background,
     safe_pack_name,
 )
 
@@ -24,6 +25,20 @@ class PetMakerTests(unittest.TestCase):
     def test_safe_pack_name_supports_non_ascii_names(self):
         self.assertEqual(safe_pack_name("My Cute Pet"), "my-cute-pet")
         self.assertTrue(safe_pack_name("桌宠一号").startswith("pet-"))
+
+    def test_uniform_white_background_preserves_enclosed_white_character(self):
+        source = Image.new("RGB", (320, 320), "white")
+        draw = ImageDraw.Draw(source)
+        draw.ellipse((54, 34, 266, 278), fill="white", outline=(72, 38, 29), width=12)
+        draw.ellipse((105, 122, 126, 143), fill=(72, 38, 29))
+        draw.ellipse((194, 122, 215, 143), fill=(72, 38, 29))
+
+        result, removed = remove_edge_background(source)
+
+        alpha = result.getchannel("A")
+        self.assertTrue(removed)
+        self.assertEqual(alpha.getpixel((0, 0)), 0)
+        self.assertGreater(alpha.getpixel((160, 160)), 245)
 
     def test_generate_pet_pack_from_single_image(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -87,7 +102,7 @@ class PetMakerTests(unittest.TestCase):
             self.assertEqual(manifest["interaction_actions"], list(INTERACTION_ACTIONS))
             self.assertIn(
                 manifest["segmentation_method"],
-                {"grabcut-largest-subject", "edge-connected"},
+                {"grabcut-largest-subject", "edge-connected", "edge-connected-uniform"},
             )
 
     def test_apply_ai_sprite_sheets_creates_semantic_action_cycles(self):

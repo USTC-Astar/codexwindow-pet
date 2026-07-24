@@ -114,6 +114,48 @@ def _is_background_color(
     )
 
 
+def _has_uniform_edge_background(image: Image.Image) -> bool:
+    """判断图片四周是否属于同一类纯色背景。"""
+
+    rgb = image.convert("RGB")
+    if max(rgb.size) > 640:
+        rgb.thumbnail((640, 640), Image.Resampling.BILINEAR)
+    pixels = np.asarray(rgb, dtype=np.int16)
+    height, width = pixels.shape[:2]
+    band = max(2, round(min(width, height) * 0.025))
+    border = np.concatenate(
+        (
+            pixels[:band].reshape(-1, 3),
+            pixels[-band:].reshape(-1, 3),
+            pixels[band:-band, :band].reshape(-1, 3),
+            pixels[band:-band, -band:].reshape(-1, 3),
+        ),
+        axis=0,
+    )
+    reference = np.median(border, axis=0)
+    distances = np.sqrt(np.sum((border - reference) ** 2, axis=1))
+    # JPEG 压缩和轻微投影会制造少量离群点，因此同时看覆盖率和 90 分位。
+    return bool(np.mean(distances <= 34.0) >= 0.82 and np.percentile(distances, 90) <= 48.0)
+
+
+def _decontaminate_edge_color(
+    rgba: Image.Image,
+    background_color: Tuple[int, int, int],
+) -> Image.Image:
+    """从半透明边缘中反算背景混色，减少白底图片抠出后的浅色光边。"""
+
+    values = np.asarray(rgba, dtype=np.float32).copy()
+    alpha = values[..., 3:4] / 255.0
+    fringe = (alpha[..., 0] > 0.04) & (alpha[..., 0] < 0.98)
+    if not np.any(fringe):
+        return rgba
+    safe_alpha = np.maximum(alpha, 0.08)
+    background = np.asarray(background_color, dtype=np.float32).reshape(1, 1, 3)
+    recovered = (values[..., :3] - background * (1.0 - alpha)) / safe_alpha
+    values[..., :3][fringe] = np.clip(recovered, 0, 255)[fringe]
+    return Image.fromarray(np.uint8(np.clip(values, 0, 255)), mode="RGBA")
+
+
 def remove_edge_background(image: Image.Image, threshold: int = 54) -> Tuple[Image.Image, bool]:
     """移除与四角颜色接近且和图片边缘连通的背景。
 
@@ -167,10 +209,12 @@ def remove_edge_background(image: Image.Image, threshold: int = 54) -> Tuple[Ima
         return rgba, False
 
     mask = Image.frombytes("L", (width, height), bytes(background))
-    softened_mask = mask.filter(ImageFilter.GaussianBlur(radius=1.1))
+    softened_mask = mask.filter(ImageFilter.GaussianBlur(radius=0.8))
     foreground_mask = ImageOps.invert(softened_mask)
     rgba.putalpha(ImageChops.multiply(alpha, foreground_mask))
-    return rgba, True
+    references_array = np.asarray(references, dtype=np.float32)
+    background_color = tuple(np.uint8(np.median(references_array, axis=0)))
+    return _decontaminate_edge_color(rgba, background_color), True
 
 
 def remove_complex_background(image: Image.Image) -> Tuple[Image.Image, bool]:
@@ -259,14 +303,18 @@ def _load_character(
     if remove_background:
         alpha_min, alpha_max = image.getchannel("A").getextrema()
         if alpha_min >= 245 or alpha_max == 0:
-            complex_result, complex_removed = remove_complex_background(image)
-            if complex_removed:
-                image = complex_result
-                background_removed = True
-                segmentation_method = "grabcut-largest-subject"
-            else:
+            if _has_uniform_edge_background(image):
                 image, background_removed = remove_edge_background(image)
-                segmentation_method = "edge-connected" if background_removed else "none"
+                segmentation_method = "edge-connected-uniform" if background_removed else "none"
+            else:
+                complex_result, complex_removed = remove_complex_background(image)
+                if complex_removed:
+                    image = complex_result
+                    background_removed = True
+                    segmentation_method = "grabcut-largest-subject"
+                else:
+                    image, background_removed = remove_edge_background(image)
+                    segmentation_method = "edge-connected" if background_removed else "none"
 
     alpha_bbox = image.getchannel("A").getbbox()
     if not alpha_bbox:
