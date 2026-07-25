@@ -1,0 +1,35 @@
+{
+  "format_version": 1,
+  "display_name": "一二",
+  "generator": "image-to-image-v1",
+  "run_frame_count": 16,
+  "directional_run_frame_count": 8,
+  "directional_run_cycles": [
+    "left",
+    "right"
+  ],
+  "action_frame_count": 12,
+  "interaction_actions": [
+    "wave",
+    "sleep",
+    "dance",
+    "poke",
+    "curious",
+    "shy",
+    "spin",
+    "feed"
+  ],
+  "canvas_size": [
+    512,
+    512
+  ],
+  "ai_action_pose_count": 16,
+  "semantic_pose_assets": [
+    "victory",
+    "jump",
+    "drop",
+    "land"
+  ],
+  "spin_frame_count": 16,
+  "spin_views": 8
+}

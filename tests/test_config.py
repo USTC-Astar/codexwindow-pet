@@ -5,7 +5,15 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from codex_pet.config import DEFAULT_SCALE, MAX_SCALE, MIN_OPACITY, PetConfig, load_config, save_config
+from codex_pet.config import (
+    DEFAULT_BUILTIN_PET,
+    DEFAULT_SCALE,
+    MAX_SCALE,
+    MIN_OPACITY,
+    PetConfig,
+    load_config,
+    save_config,
+)
 
 
 class ConfigTests(unittest.TestCase):
@@ -17,6 +25,7 @@ class ConfigTests(unittest.TestCase):
 
         self.assertEqual(config.scale, DEFAULT_SCALE)
         self.assertTrue(config.always_on_top)
+        self.assertEqual(config.builtin_pet, "yier")
 
     def test_save_and_load_roundtrip(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -57,13 +66,21 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(config.opacity, MIN_OPACITY)
         self.assertFalse(config.always_on_top)
 
-    def test_unknown_builtin_pet_falls_back_to_xiaojuzi(self):
+    def test_unknown_builtin_pet_falls_back_to_default(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "pet.json"
             path.write_text(json.dumps({"builtin_pet": "dragon"}), encoding="utf-8")
             config = load_config(path)
 
-        self.assertEqual(config.builtin_pet, "xiaojuzi")
+        self.assertEqual(config.builtin_pet, DEFAULT_BUILTIN_PET)
+
+    def test_yier_is_a_supported_builtin_pet(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "pet.json"
+            path.write_text(json.dumps({"builtin_pet": "yier"}), encoding="utf-8")
+            config = load_config(path)
+
+        self.assertEqual(config.builtin_pet, "yier")
 
     def test_xiaoxiaoniu_is_a_supported_builtin_pet(self):
         with tempfile.TemporaryDirectory() as tmp:

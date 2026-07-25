@@ -119,6 +119,7 @@ NON_LOOPING_ACTIONS = {"sleep", "poke", "curious", "shy"}
 
 # 内置角色元数据集中维护，切换菜单、资源目录和欢迎语使用同一份配置。
 BUILTIN_PETS = {
+    "yier": ("一二", "yier", "一二回来啦"),
     "xiaojuzi": ("小橘子", None, "小橘子回来啦"),
     "cow": ("小奶牛", "cow", "小奶牛来啦"),
     "xiaoxiaoniu": ("小小牛", "xiaoxiaoniu", "小小牛来啦"),
@@ -219,6 +220,7 @@ class PetWindow(QWidget):
         self.action_pixmaps = self._load_action_sprites()
         self.action_sequences = self._load_action_sequences()
         self.run_frames = self._load_run_frames()
+        self.directional_run_frames = self._load_directional_run_frames()
         self.speech_font_family = self._resolve_speech_font_family()
         self.next_action_at = time.monotonic() + random.uniform(10.0, 18.0)
         self.import_bridge = None
@@ -288,7 +290,7 @@ class PetWindow(QWidget):
         bundled_root = self._bundled_asset_root()
         _label, bundled_folder, _message = BUILTIN_PETS.get(
             self.config.builtin_pet,
-            BUILTIN_PETS["xiaojuzi"],
+            BUILTIN_PETS["yier"],
         )
         if bundled_folder:
             pet_root = bundled_root / "pets" / bundled_folder
@@ -392,6 +394,26 @@ class PetWindow(QWidget):
                 frames.append(pixmap)
         return frames
 
+    def _load_directional_run_frames(self) -> dict:
+        """加载角色独立绘制的左右跑步帧；旧素材包仍使用镜像回退。"""
+
+        action_root = self._asset_root() / "sprites" / "actions"
+        directional = {}
+        for direction, folder_name in ((1, "run-cycle-right"), (-1, "run-cycle-left")):
+            frames = []
+            for path in sorted((action_root / folder_name).glob("run-*.png")):
+                pixmap = self._load_pixmap(path)
+                if not pixmap.isNull():
+                    frames.append(pixmap)
+            if frames:
+                directional[direction] = frames
+        return directional
+
+    def _current_run_frames(self) -> List[QPixmap]:
+        """按当前移动方向选择独立动画，没有时回退到通用跑步序列。"""
+
+        return self.directional_run_frames.get(self.walk_direction, self.run_frames)
+
     def _reload_pet_assets(self) -> None:
         """重新加载当前素材包，并重置动画位置避免切换时跳帧。"""
 
@@ -400,6 +422,7 @@ class PetWindow(QWidget):
         self.action_pixmaps = self._load_action_sprites()
         self.action_sequences = self._load_action_sequences()
         self.run_frames = self._load_run_frames()
+        self.directional_run_frames = self._load_directional_run_frames()
         self.run_frame_position = 0.0
         self.motion_pose = "idle"
         self.update()
@@ -696,7 +719,7 @@ class PetWindow(QWidget):
         return len(relative.parts) == 1 and resolved_pack.is_dir()
 
     def delete_current_user_pet(self) -> None:
-        """确认后删除当前用户角色，并安全切回小橘子。"""
+        """确认后删除当前用户角色，并安全切回内置的一二。"""
 
         if not self.config.pet_pack:
             self.say("当前是内置角色", seconds=1.8)
@@ -731,7 +754,7 @@ class PetWindow(QWidget):
             QMessageBox.critical(self, "删除角色失败", f"无法删除角色素材：{error}")
             return
         self.config.pet_pack = None
-        self.config.builtin_pet = "xiaojuzi"
+        self.config.builtin_pet = "yier"
         save_config(self.config, self.config_path)
         self._reload_pet_assets()
         self._set_mode("wave", 2.0)
@@ -864,17 +887,17 @@ class PetWindow(QWidget):
         self.import_thread = None
 
     def restore_default_pet(self) -> None:
-        """清除自定义素材包选择并恢复内置小橘子。"""
+        """清除自定义素材包选择并恢复内置默认角色一二。"""
 
-        if not self.config.pet_pack and self.config.builtin_pet == "xiaojuzi":
+        if not self.config.pet_pack and self.config.builtin_pet == "yier":
             self.say("已经是默认角色", seconds=1.8)
             return
         self.config.pet_pack = None
-        self.config.builtin_pet = "xiaojuzi"
+        self.config.builtin_pet = "yier"
         save_config(self.config, self.config_path)
         self._reload_pet_assets()
         self._set_mode("wave", 2.0)
-        self.say("小橘子回来啦", seconds=2.2)
+        self.say("一二回来啦", seconds=2.2)
 
     @staticmethod
     def open_pet_pack_folder() -> None:
@@ -1089,7 +1112,7 @@ class PetWindow(QWidget):
         configure_ai_action.triggered.connect(self.configure_image_api)
 
         restore_pet_action = workshop_menu.addAction("恢复默认角色")
-        restore_pet_action.setEnabled(bool(self.config.pet_pack) or self.config.builtin_pet != "xiaojuzi")
+        restore_pet_action.setEnabled(bool(self.config.pet_pack) or self.config.builtin_pet != "yier")
         restore_pet_action.triggered.connect(self.restore_default_pet)
 
         open_packs_action = workshop_menu.addAction("打开角色素材目录")
@@ -1347,11 +1370,11 @@ class PetWindow(QWidget):
         elif self.mode == "drag_walk":
             # 围绕画布中心镜像整张图片，避免方向切换后位置偏移。
             painter.translate(BASE_WIDTH / 2, BASE_HEIGHT / 2)
-            if self.walk_direction < 0:
+            if self.walk_direction < 0 and not self.directional_run_frames.get(-1):
                 painter.scale(-1, 1)
             if self.motion_pose == "run":
                 # V4 仅增加轻微起伏和前倾，不改变素材的腿长与透视。
-                cycle = self.run_frame_position / max(1, len(self.run_frames)) * math.tau
+                cycle = self.run_frame_position / max(1, len(self._current_run_frames())) * math.tau
                 vertical_bounce = abs(math.sin(cycle)) * 2.2 * self.walk_intensity
                 lean = 1.2 + self.walk_intensity * 1.8
                 painter.rotate(lean)
@@ -1419,10 +1442,11 @@ class PetWindow(QWidget):
                 painter.drawEllipse(QRectF(180 - puff_offset, 328, 24, 7))
 
         pose = self._sprite_pose()
-        if pose == "run" and self.run_frames:
+        run_frames = self._current_run_frames()
+        if pose == "run" and run_frames:
             # 浮点帧位置支持不同 FPS，并循环映射到当前素材包的全部图片。
-            frame_index = int(self.run_frame_position) % len(self.run_frames)
-            pixmap = self.run_frames[frame_index]
+            frame_index = int(self.run_frame_position) % len(run_frames)
+            pixmap = run_frames[frame_index]
         else:
             pixmap = self._action_pixmap(pose)
         if pixmap is None:

@@ -89,6 +89,39 @@ class AnimationAssetTests(unittest.TestCase):
             )
         self.assertEqual(len(list((action_root / "spin-cycle").glob("frame-*.png"))), 16)
 
+    def test_default_yier_has_true_turn_and_bidirectional_run_cycles(self):
+        action_root = (
+            Path(__file__).resolve().parent.parent
+            / "assets"
+            / "pets"
+            / "yier"
+            / "sprites"
+            / "actions"
+        )
+        for name in ("idle-v1.png", "jump-v1.png", "drop-v1.png", "victory-v1.png"):
+            image = QImage(str(action_root / name))
+            self.assertFalse(image.isNull())
+            self.assertEqual((image.width(), image.height()), (512, 512))
+
+        spin_images = [
+            QImage(str(path))
+            for path in sorted((action_root / "spin-cycle").glob("frame-*.png"))
+        ]
+        self.assertEqual(len(spin_images), 16)
+        self.assertGreaterEqual(
+            len({image.bits().asstring(image.byteCount()) for image in spin_images}),
+            8,
+        )
+        for folder in ("run-cycle-right", "run-cycle-left"):
+            frames = sorted((action_root / folder).glob("run-*.png"))
+            self.assertEqual(len(frames), 8)
+            images = [QImage(str(path)) for path in frames]
+            self.assertTrue(all(not image.isNull() for image in images))
+            self.assertGreaterEqual(
+                len({image.bits().asstring(image.byteCount()) for image in images}),
+                6,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
