@@ -83,6 +83,9 @@ DRAG_LAND_HOLD_SECONDS = 0.82
 RELEASE_JUMP_HOLD_SECONDS = 0.68
 RELEASE_LAND_HOLD_SECONDS = 0.88
 
+# 拖拽方向意图阈值。横向意图明确后应立即打断跳跃/蹲下保持并开始跑步。
+DRAG_HORIZONTAL_SWITCH_PX = 4
+
 # 空闲时随机显示的短句。
 MESSAGES = [
     "开工",
@@ -120,6 +123,20 @@ BUILTIN_PETS = {
     "cow": ("小奶牛", "cow", "小奶牛来啦"),
     "xiaoxiaoniu": ("小小牛", "xiaoxiaoniu", "小小牛来啦"),
 }
+
+
+def drag_motion_intent(delta: QPoint) -> str:
+    """根据单次鼠标位移判断跳跃、下落、跑步或继续保持当前姿态。"""
+
+    horizontal = abs(delta.x())
+    vertical = abs(delta.y())
+    if horizontal >= DRAG_HORIZONTAL_SWITCH_PX and horizontal >= vertical * 1.25:
+        return "run"
+    if delta.y() < -4 and vertical > horizontal * 0.38:
+        return "jump"
+    if delta.y() > 5 and vertical > horizontal * 0.38:
+        return "drop"
+    return "hold"
 
 
 class PetImportBridge(QObject):
@@ -905,15 +922,23 @@ class PetWindow(QWidget):
             # 指数平滑可抑制鼠标事件间隔不均造成的速度抖动。
             self.drag_speed = self.drag_speed * 0.62 + instant_speed * 0.38
 
-            # 垂直意图足够明显时优先播放跳跃或落地，而不是跑步帧。
-            if delta.y() < -4 and abs(delta.y()) > abs(delta.x()) * 0.38:
+            # 横向输入可以立即打断跳跃/蹲下保持，避免角色仍蹲着横向滑动。
+            motion_intent = drag_motion_intent(delta)
+            if motion_intent == "run":
+                if self.motion_pose != "run":
+                    self.run_frame_position = 0.0
+                self.motion_pose = "run"
+                self.motion_pose_until = now
+                self.last_drag_vertical_pose = ""
+                self.last_drag_vertical_at = 0.0
+            elif motion_intent == "jump":
                 self.motion_pose = "jump"
                 self.motion_pose_until = now + DRAG_JUMP_HOLD_SECONDS
                 self.last_drag_vertical_pose = "jump"
                 self.last_drag_vertical_at = now
                 if self.frame % 4 == 0:
                     self._spawn_particles("sparkle", 2, 150, 278)
-            elif delta.y() > 5 and abs(delta.y()) > abs(delta.x()) * 0.38:
+            elif motion_intent == "drop":
                 self.motion_pose = "drop"
                 self.motion_pose_until = now + DRAG_LAND_HOLD_SECONDS
                 self.last_drag_vertical_pose = "drop"
